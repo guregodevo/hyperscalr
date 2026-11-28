@@ -73,12 +73,14 @@ hyperscalr speed Inkling-2-Mini-4bit --openrouter thinkingmachines/inkling-2-min
 | tok/s | 1/step a stream, B/step the box; B is the most streams that fit in memory, or the most that keep `--speed` |
 | $/M | $/h ÷ (3,600 · box tok/s) · 10⁶; input: prefill at the card's FLOPS |
 
-The figures are ceilings. Checked against janis on an RTX A6000 (Inkling 2 Mini, 2026-11-28):
+The figures are ceilings. Checked against janis, one stream (Inkling 2 Mini, 2026-11-28):
 
-| Streams | Context | Ceiling | janis | Share |
+| Card | Context | Ceiling | janis | Share |
 |---|---|---|---|---|
-| 1 | ~7k | 184 tok/s | 45.7 | 25% |
-| 4 | ~33k | 50.0 tok/s a stream | 35.5 | 71% |
+| RTX A6000 | ~7k | 184 tok/s | 45.7 | 25% |
+| RTX 5090 | ~1.9k | 431.5 tok/s | 82.2 | 19% |
+
+janis decodes Inkling one request at a time: with `JANIS_PARALLEL` 4, 8 or 16 on the RTX 5090 the requests queued and the box made 79 tok/s each time, against ceilings of 654, 777 and 973.
 
 vast.ai's FLOPS figure is FP32 without tensor cores, so a card marked `compute` may still be memory bound.
 
