@@ -56,6 +56,32 @@ hyperscalr key add                              # your ~/.ssh public key, once p
    hyperscalr stop ID                            # destroys the instance and its disk
    ```
 
+## Speed before renting
+
+`hyperscalr speed MODEL` estimates a model's decode speed and $ a million tokens on each offer, from the model's exact bytes and the card's measured bandwidth, memory and FLOPS. Nothing is rented. The model's `config.json` and safetensors headers are read by byte range and cached by commit (`~/Library/Caches/hyperscalr/models`, `~/.cache/hyperscalr/models`).
+
+```bash
+hyperscalr speed Inkling-2-Mini-4bit --openrouter thinkingmachines/inkling-2-mini --context 16384 --gpu "RTX 5090,RTX A6000"
+```
+
+| Term | Formula |
+|---|---|
+| bytes a step, B streams | Σ layers · passes · (dense + experts · u(B)) + output head + B · cache read |
+| u(B), share of a layer's E experts touched | 1 − (1 − k/E)^B: uniform routing, the most bytes any routing reads |
+| cache read a stream | full attention: 2 · kv heads · head dim · 2 B · context; sliding: capped at the window; linear: the state, read and written |
+| step time | max(bytes / bandwidth, B · FLOPs a token / FLOPS) |
+| tok/s | 1/step a stream, B/step the box; B is the most streams that fit in memory, or the most that keep `--speed` |
+| $/M | $/h ÷ (3,600 · box tok/s) · 10⁶; input: prefill at the card's FLOPS |
+
+The figures are ceilings. Checked against janis on an RTX A6000 (Inkling 2 Mini, 2026-11-28):
+
+| Streams | Context | Ceiling | janis | Share |
+|---|---|---|---|---|
+| 1 | ~7k | 184 tok/s | 45.7 | 25% |
+| 4 | ~33k | 50.0 tok/s a stream | 35.5 | 71% |
+
+vast.ai's FLOPS figure is FP32 without tensor cores, so a card marked `compute` may still be memory bound.
+
 ## The pool
 
 | | |
