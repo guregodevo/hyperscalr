@@ -22,6 +22,8 @@ import (
 const usage = `hyperscalr rents GPU machines on vast.ai.
 
   hyperscalr offers [filters]                     the cheapest matching offers (no key needed)
+  hyperscalr speed MODEL [filters]                a model's decode speed and $/M tokens on each offer, no run
+     [--context N] [--speed TOK/S] [--price $/M] [--streams N] [--rev R]
   hyperscalr up --image IMG --disk GB [filters]   rent the cheapest matching offer
      [--count N]                              the N cheapest matches, one instance each
      [--with janis,memdoor]                   install them at start, return when they are ready
@@ -68,6 +70,8 @@ func run(args []string, out io.Writer) error {
 	switch cmd {
 	case "offers":
 		return offers(ctx, c, rest, out)
+	case "speed":
+		return speedCmd(ctx, c, rest, out)
 	case "up":
 		return up(ctx, c, rest, out)
 	case "ls":
