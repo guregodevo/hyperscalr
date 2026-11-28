@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/guregodevo/hyperscalr/vast"
 )
 
 func near(t *testing.T, what string, got, want float64) {
@@ -180,4 +182,15 @@ func TestCheapestOpenRouterHost(t *testing.T) {
 	}
 	near(t, "out", p.out, 0.105)
 	near(t, "in", p.in, 0.02625)
+}
+
+// Several GPUs: split by tensor, bandwidth and memory add up; by layers,
+// memory adds up and a step reads at one GPU's bandwidth.
+func TestSplitByTensorOrByLayers(t *testing.T) {
+	o := vast.Offer{NumGPUs: 2, GPUMemBW: 1000, GPURAMMB: 1024, TotalFlops: 100, DPHTotal: 1}
+	ten, lay := offerCard(o, splitTensor), offerCard(o, splitLayers)
+	near(t, "tensor bandwidth", ten.bandwidth, 2e12)
+	near(t, "layers bandwidth", lay.bandwidth, 1e12)
+	near(t, "memory either way", lay.memory, ten.memory)
+	near(t, "layers flops", lay.flops, 50e12)
 }

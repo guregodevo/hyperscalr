@@ -43,7 +43,7 @@ Rules:
 | 3 | A mixture of experts gains little from batching until most experts are touched: read u(B), not "active params". |
 | 4 | Looped or repeated layers are read once a pass. Count passes, not layers. |
 | 5 | vast's `total_flops` is FP32 without tensor cores: a `compute` bound and input $/M are pessimistic. |
-| 6 | Multi-GPU in the tool is perfect tensor parallelism. A layer split adds memory, not bandwidth. |
+| 6 | Several GPUs: `--split tensor` (every GPU on every layer: bandwidth and memory add up, the exchange not counted) or `--split layers` (memory adds up, bandwidth does not, a stream slows with each GPU). |
 
 ## 2. Measure the engine's share
 
