@@ -143,10 +143,25 @@ type card struct {
 	dph       float64 // $/h
 }
 
-func offerCard(o vast.Offer) card {
+// Ways a machine's GPUs share a model.
+const (
+	// splitTensor: every GPU holds a share of every layer (its experts, its
+	// heads) and works on every step at once. Bandwidth, memory and FLOPS
+	// add up; the exchange between GPUs after each layer is not counted.
+	splitTensor = "tensor"
+	// splitLayers: each GPU holds whole layers and a step passes through
+	// them in turn. Memory adds up; a step reads at one GPU's bandwidth.
+	splitLayers = "layers"
+)
+
+func offerCard(o vast.Offer, split string) card {
 	n := float64(max(o.NumGPUs, 1))
-	return card{bandwidth: o.GPUMemBW * 1e9 * n, memory: o.GPURAMMB * (1 << 20) * n,
+	c := card{bandwidth: o.GPUMemBW * 1e9 * n, memory: o.GPURAMMB * (1 << 20) * n,
 		flops: o.TotalFlops * 1e12, dph: o.DPHTotal}
+	if split == splitLayers {
+		c.bandwidth, c.flops = o.GPUMemBW*1e9, c.flops/n
+	}
+	return c
 }
 
 // estimate is one card's figures at a batch.
@@ -440,6 +455,7 @@ func speedCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer)
 	streams := fs.Int("streams", 0, "streams to serve at once: boxes needed")
 	batch := fs.Int("batch", 0, "estimate at exactly this many streams decoding together")
 	kvBytes := fs.Int64("kv-bytes", 2, "bytes a cached key or value element (2: bf16)")
+	split := fs.String("split", splitTensor, "how a machine's GPUs share the model: tensor (every GPU on every layer) or layers (whole layers a GPU, in turn)")
 	reserve := fs.Float64("reserve", 2, "GB a card keeps besides weights and caches (CUDA context, buffers)")
 	var model string
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -452,6 +468,9 @@ func speedCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer)
 		model = fs.Arg(0)
 	} else if fs.NArg() > 0 {
 		model = ""
+	}
+	if *split != splitTensor && *split != splitLayers {
+		return fmt.Errorf("--split %q: tensor or layers", *split)
 	}
 	if model == "" {
 		return errors.New("usage: hyperscalr speed MODEL [--rev R] [--context N] [--speed TOK/S] [--price $/M] [--streams N] [filters]")
@@ -479,7 +498,7 @@ func speedCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer)
 	if api.host != "" {
 		fmt.Fprintf(out, "OpenRouter's cheapest host for %s: %s (%s), $%.4g/M in, $%.4g/M out\n", *orModel, api.host, api.quantization, api.in, api.out)
 	}
-	printSpeeds(out, p, os, *ctxLen, *reserve*1e9, *target, api, *streams, *batch)
+	printSpeeds(out, p, os, *ctxLen, *reserve*1e9, *target, api, *streams, *batch, *split)
 	return nil
 }
 
@@ -497,7 +516,7 @@ func printProfile(out io.Writer, p *profile, ctx int64) {
 		p.stepBytes(1, ctx)/1e9, p.stepBytes(32, ctx)/1e9, ctx, float64(p.cacheSize(ctx))/1e9, float64(p.cacheRead(ctx))/1e9)
 }
 
-func printSpeeds(out io.Writer, p *profile, os []vast.Offer, ctx int64, reserve, target float64, api apiPrice, streams, batch int) {
+func printSpeeds(out io.Writer, p *profile, os []vast.Offer, ctx int64, reserve, target float64, api apiPrice, streams, batch int, split string) {
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprint(w, "OFFER\tGPU\t$/H\tGB\tGB/S\tSTREAMS\tTOK/S A STREAM\tTOK/S BOX\tBOUND\t$/M OUT")
 	if api.out > 0 {
@@ -512,7 +531,7 @@ func printSpeeds(out io.Writer, p *profile, os []vast.Offer, ctx int64, reserve,
 	}
 	fmt.Fprintln(w)
 	for _, o := range os {
-		cd := offerCard(o)
+		cd := offerCard(o, split)
 		e := p.at(cd, ctx, reserve, target)
 		if batch > 0 && batch <= e.maxStreams {
 			e = p.fixed(cd, ctx, batch, e.maxStreams)
