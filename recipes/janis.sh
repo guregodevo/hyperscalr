@@ -19,6 +19,19 @@ if [ "$(cat /root/.janis-built 2>/dev/null)" != "$JANIS_COMMIT" ] || ! [ -x /usr
   echo "$JANIS_COMMIT" > /root/.janis-built
 fi
 cd /root
+# Some images list CUDA's compat libcuda in ld.so.conf. It runs only on data
+# center GPUs: on a GeForce card CUDA then fails to start ("forward
+# compatibility was attempted on non supported HW") and janis decodes on the
+# CPU. When the driver's CUDA major is the toolkit's, the driver's own libcuda
+# runs the toolkit (minor-version compatibility): drop the compat entry.
+drv=$(nvidia-smi 2>/dev/null | sed -n 's/.*CUDA Version: \([0-9]*\)\..*/\1/p' | head -1)
+for conf in $(grep -l '/compat' /etc/ld.so.conf.d/*.conf 2>/dev/null); do
+  tk=$(sed -n 's#.*/cuda-\([0-9]*\)\.[0-9]*/compat.*#\1#p' "$conf" | head -1)
+  if [ -n "$drv" ] && [ "$drv" = "$tk" ]; then
+    echo "removing $conf: driver CUDA $drv runs toolkit $tk without compat"
+    rm -f "$conf" && ldconfig
+  fi
+done
 echo "janis $JANIS_COMMIT ($JANIS_REF)" >> /root/hyperscalr-manifest.new
 
 echo "== $MODEL at $MODEL_REV"
