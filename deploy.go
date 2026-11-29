@@ -32,7 +32,11 @@ func pinnedScript(ctx context.Context, with string, want pins, out io.Writer) (s
 		return "", err
 	}
 	if p.JanisCommit != "" {
-		fmt.Fprintf(out, "janis   %s (%s)\nmodel   %s at %s\n", p.JanisCommit, p.JanisRef, p.Model, p.ModelRev)
+		how := "built on the box"
+		if p.JanisRelease != "" {
+			how = "the release's CUDA build, downloaded"
+		}
+		fmt.Fprintf(out, "janis   %s (%s, %s)\nmodel   %s at %s\n", p.JanisCommit, p.JanisRef, how, p.Model, p.ModelRev)
 	}
 	if strings.Contains(with, "memdoor") {
 		fmt.Fprintf(out, "memdoor %s\n", p.Memdoor)
