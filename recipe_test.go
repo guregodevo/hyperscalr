@@ -128,6 +128,8 @@ func TestAJanisReleaseWithTheCUDABuildIsDownloaded(t *testing.T) {
 		switch r.URL.Path {
 		case "/repos/guregodevo/janis/commits/v0.1.25", "/repos/guregodevo/janis/commits/v0.1.24", "/repos/guregodevo/janis/commits/main":
 			w.Write([]byte(`{"sha":"f72dc37da3879c7860784ac8abf2b6de1c794508"}`))
+		case "/repos/guregodevo/janis/releases/latest":
+			w.Write([]byte(`{"tag_name":"v0.1.25"}`))
 		case "/repos/guregodevo/janis/releases/tags/v0.1.25":
 			w.Write([]byte(`{"tag_name":"v0.1.25","assets":[{"name":"janis-linux-amd64"},{"name":"janis-linux-amd64-cuda.tar.gz"}]}`))
 		case "/repos/guregodevo/janis/releases/tags/v0.1.24":
@@ -142,10 +144,13 @@ func TestAJanisReleaseWithTheCUDABuildIsDownloaded(t *testing.T) {
 	githubAPI, hubAPI = srv.URL, srv.URL
 	defer func() { githubAPI, hubAPI = "https://api.github.com", "https://huggingface.co" }()
 
-	for ref, release := range map[string]string{"v0.1.25": "v0.1.25", "v0.1.24": "", "main": ""} {
+	for ref, release := range map[string]string{"latest": "v0.1.25", "v0.1.25": "v0.1.25", "v0.1.24": "", "main": ""} {
 		p, err := resolvePins(context.Background(), []string{"janis"}, pins{JanisRef: ref})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if ref == "latest" {
+			ref = "v0.1.25" // the release it names now
 		}
 		if p.JanisRelease != release {
 			t.Errorf("%s: release %q, want %q", ref, p.JanisRelease, release)

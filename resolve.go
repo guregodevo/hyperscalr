@@ -45,6 +45,15 @@ func resolvePins(ctx context.Context, with []string, want pins) (pins, error) {
 	for _, w := range with {
 		switch w {
 		case "janis":
+			if p.JanisRef == "latest" {
+				var r struct {
+					TagName string `json:"tag_name"`
+				}
+				if err := getJSON(ctx, githubAPI+"/repos/guregodevo/janis/releases/latest", &r); err != nil {
+					return p, fmt.Errorf("janis latest: %w", err)
+				}
+				p.JanisRef = r.TagName
+			}
 			var c struct{ SHA string }
 			if err := getJSON(ctx, githubAPI+"/repos/guregodevo/janis/commits/"+url.PathEscape(p.JanisRef), &c); err != nil {
 				return p, fmt.Errorf("janis %s: %w", p.JanisRef, err)
