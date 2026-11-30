@@ -1,6 +1,6 @@
 # janis: the release's CUDA build when JANIS_RELEASE names one (a download,
 # checked against its sha256), else Go and janis built with ggml's CUDA
-# kernels at JANIS_COMMIT (about 8 minutes on 64 cores). MODEL at MODEL_REV.
+# kernels at JANIS_COMMIT. MODEL at MODEL_REV.
 if [ -n "${JANIS_RELEASE:-}" ]; then
   echo "== janis $JANIS_RELEASE (release, CUDA build)"
   if [ "$(cat /root/.janis-built 2>/dev/null)" != "release $JANIS_RELEASE" ] || ! [ -x /usr/local/bin/janis ]; then
