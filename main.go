@@ -228,6 +228,8 @@ func up(ctx context.Context, c *vast.Client, args []string, out io.Writer) error
 	want.register(fs)
 	fs.BoolVar(&ready, "ready", false, "then wait until the setup writes "+readyFile)
 	fs.DurationVar(&readyTimeout, "ready-timeout", time.Hour, "how long --ready waits for the setup")
+	var replaceAfter time.Duration
+	fs.DurationVar(&replaceAfter, "replace-after", 0, "destroy an instance not running after this long and rent the next cheapest match on another host, up to "+fmt.Sprint(replaceTries)+" times (0: wait on the first)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -239,6 +241,9 @@ func up(ctx context.Context, c *vast.Client, args []string, out io.Writer) error
 	}
 	if count > 1 && (offerID != 0 || f.bid || spec.Label != "") {
 		return errors.New("--count takes the cheapest offers: no --offer, --bid or --label")
+	}
+	if replaceAfter > 0 && (offerID != 0 || !wait) {
+		return errors.New("--replace-after rents the next cheapest match and waits for it: no --offer, no --wait=false")
 	}
 	if onstart != "" {
 		b, err := os.ReadFile(onstart)
@@ -264,12 +269,16 @@ func up(ctx context.Context, c *vast.Client, args []string, out io.Writer) error
 		return err
 	}
 	offerIDs := []int64{offerID}
+	var taken, spares []vast.Offer
 	if offerID == 0 {
 		sel := f.selectors()
 		if sel.MinDiskGB < spec.DiskGB {
 			sel.MinDiskGB = spec.DiskGB
 		}
 		sel.Limit = count
+		if replaceAfter > 0 {
+			sel.Limit += replaceTries
+		}
 		os, err := c.Offers(ctx, sel)
 		if err != nil {
 			return err
@@ -277,11 +286,12 @@ func up(ctx context.Context, c *vast.Client, args []string, out io.Writer) error
 		if len(os) < count {
 			return fmt.Errorf("%d offers match, %d asked", len(os), count)
 		}
-		printOffers(out, os, f.bid)
+		printOffers(out, os[:count], f.bid)
 		offerIDs = offerIDs[:0]
 		for _, o := range os[:count] {
 			offerIDs = append(offerIDs, o.ID)
 		}
+		taken, spares = os[:count], os[count:]
 		if f.bid && spec.BidPrice == 0 {
 			spec.BidPrice = os[0].MinBid
 		}
@@ -297,27 +307,124 @@ func up(ctx context.Context, c *vast.Client, args []string, out io.Writer) error
 	if f.bid && spec.BidPrice <= 0 {
 		return fmt.Errorf("offer %d has no bid price: pass --bid-price", offerID)
 	}
+	rent := func(ctx context.Context, oid int64) (int64, error) {
+		id, label, err := c.Create(ctx, oid, spec)
+		if err == nil {
+			fmt.Fprintf(out, "instance %d (%s) rented from offer %d\n", id, label, oid)
+		}
+		return id, err
+	}
 	var ids []int64
 	for _, oid := range offerIDs {
-		id, label, err := c.Create(ctx, oid, spec)
+		id, err := rent(ctx, oid)
 		if err != nil {
 			return fmt.Errorf("rented %v so far, then: %w", ids, err)
 		}
-		fmt.Fprintf(out, "instance %d (%s) rented from offer %d\n", id, label, oid)
 		ids = append(ids, id)
 	}
 	if !wait {
 		return nil
 	}
+	if replaceAfter == 0 {
+		for _, id := range ids {
+			if err := waitInstance(ctx, c, id, ready, readyTimeout, 0, out); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	// Each wait is bounded by --replace-after, not by the command's own limit:
+	// three hosts that do not start are past it.
+	wctx := context.WithoutCancel(ctx)
+	r := replacer{
+		spares: spares, tries: replaceTries,
+		rent:    func(oid int64) (int64, error) { return rent(wctx, oid) },
+		destroy: func(id int64) error { return c.Destroy(wctx, id) },
+		wait: func(id int64) error {
+			return waitInstance(wctx, c, id, ready, readyTimeout, replaceAfter, out)
+		},
+		out: out,
+	}
+	for _, o := range taken {
+		r.bad(o)
+	}
 	for _, id := range ids {
-		if err := waitInstance(ctx, c, id, ready, readyTimeout, out); err != nil {
+		if _, err := r.run(id); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func waitInstance(ctx context.Context, c *vast.Client, id int64, ready bool, readyTimeout time.Duration, out io.Writer) error {
+// replaceTries is how many other hosts --replace-after rents, over the whole
+// command, before it gives up.
+const replaceTries = 3
+
+// errNotStarted is an instance that did not run within --replace-after.
+var errNotStarted = errors.New("not running")
+
+// replacer waits for an instance and, when it does not start, destroys it
+// and rents the next spare offer on a host not tried yet.
+type replacer struct {
+	spares   []vast.Offer
+	tries    int
+	machines map[int64]bool
+	rent     func(offerID int64) (int64, error)
+	destroy  func(id int64) error
+	wait     func(id int64) error
+	out      io.Writer
+}
+
+// bad marks an offer's host as tried: a host that cannot pull the image is
+// bad for every offer on it.
+func (r *replacer) bad(o vast.Offer) {
+	if r.machines == nil {
+		r.machines = map[int64]bool{}
+	}
+	r.machines[o.MachineID] = true
+}
+
+// run is the instance that started: id, or the replacement that did.
+func (r *replacer) run(id int64) (int64, error) {
+	for {
+		err := r.wait(id)
+		if !errors.Is(err, errNotStarted) {
+			return id, err
+		}
+		if derr := r.destroy(id); derr != nil {
+			return id, fmt.Errorf("%w; it is still rented: %v (hyperscalr rm %d)", err, derr, id)
+		}
+		fmt.Fprintf(r.out, "instance %d destroyed: %v\n", id, err)
+		next, ok := r.next()
+		if !ok {
+			return 0, fmt.Errorf("%w, and no other host to try", err)
+		}
+		if id, err = r.rent(next.ID); err != nil {
+			return 0, err
+		}
+	}
+}
+
+// next is the cheapest spare on a host not tried, while tries are left.
+func (r *replacer) next() (vast.Offer, bool) {
+	for len(r.spares) > 0 && r.tries > 0 {
+		o := r.spares[0]
+		r.spares = r.spares[1:]
+		if r.machines[o.MachineID] {
+			continue
+		}
+		r.bad(o)
+		r.tries--
+		return o, true
+	}
+	return vast.Offer{}, false
+}
+
+// waitInstance waits until the instance runs, then for its setup when
+// ready. With notRunningLimit above 0, an instance not running after it is
+// errNotStarted.
+func waitInstance(ctx context.Context, c *vast.Client, id int64, ready bool, readyTimeout, notRunningLimit time.Duration, out io.Writer) error {
+	start := time.Now()
 	for {
 		in, err := c.Instance(ctx, id)
 		if err != nil {
@@ -331,6 +438,9 @@ func waitInstance(ctx context.Context, c *vast.Client, id int64, ready bool, rea
 			return waitSetup(ctx, c, id, readyTimeout, out)
 		}
 		fmt.Fprintf(out, "  %s %s\n", in.ActualStatus, strings.TrimSpace(in.StatusMsg))
+		if notRunningLimit > 0 && time.Since(start) > notRunningLimit {
+			return fmt.Errorf("instance %d: %w after %s (%s)", id, errNotStarted, notRunningLimit, in.ActualStatus)
+		}
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("instance %d not running yet: %w (hyperscalr ls)", id, ctx.Err())
