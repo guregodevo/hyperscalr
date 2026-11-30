@@ -115,6 +115,7 @@ Without run done the pool counted finished runs, put three live runs on a 2-slot
 |---|---|
 | `hyperscalr offers [filters]` | the cheapest matching offers; needs no key |
 | `hyperscalr up --image IMG --disk GB [filters]` | rents the cheapest match, waits until it runs, prints the ssh command |
+| `hyperscalr up … --replace-after 15m` | destroys an instance not running after that long and rents the next cheapest match on another host, up to 3 times; without it `up` waits on the first |
 | `hyperscalr up … --count N` | rents the N cheapest matching offers in one command, one instance each, and waits for each |
 | `hyperscalr up … --with janis,memdoor` | also installs them, and returns when they are ready (below) |
 | `hyperscalr up … --onstart SCRIPT --ready` | runs your own script at start and waits until it writes `/root/hyperscalr-ready`; a script that writes `/root/hyperscalr-failed` ends the wait with the end of `/root/hyperscalr-setup.log` |
