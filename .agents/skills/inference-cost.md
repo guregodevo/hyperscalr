@@ -59,6 +59,16 @@ One card, one model, a sweep of streams. Under $1 with the box destroyed after.
 
 Known shares (janis, 2026-11-28): Inkling 2 Mini one stream 19% (RTX 5090), 25% (RTX A6000). Inkling batched: janis#75, not yet measured on a GPU.
 
+Qwen3.5-4B-MLX-4bit on an RTX 4090 (janis 3cc5f80, 2026-11-29):
+
+| Streams | Context | Measured | Ceiling | Share |
+|---|---|---|---|---|
+| 16 | ~1k | 390 tok/s | 3,098 | 13% |
+| 24 | ~1k | 393 tok/s | not computed | queued or engine bound: no gain over 16 |
+| 8 | up to 16k, 280 replies, 1.48 M tokens in 67 min | 367 tok/s | 1,331 at 8k | 28% |
+
+Memory: `speed` says 66 streams fit at 8k context. janis ran out of device memory with 16 streams near 11k tokens each (`ggml: no room on the device for a batch of 1398 results`). 8 streams ran to 16,384. The engine's memory a stream is above the formula's cache: measure it before trusting STREAMS.
+
 ## 3. Then the real workload
 
 | Rule | Why |
@@ -68,6 +78,9 @@ Known shares (janis, 2026-11-28): Inkling 2 Mini one stream 19% (RTX 5090), 25% 
 | Same tokens on both arms | the API's meter and the box's token counts, from the same workflow |
 | On-demand only | a bid box is preempted mid-run |
 | Destroy the box when the run ends | an idle box is billed |
+| Sweep at the run's own reply length | 16 streams passed at 1,024 tokens and ran out of device memory at 11k: a short sweep does not test memory |
+| Keep results as they arrive | a run that writes one file at the end loses everything on one failed request (`janis eval` keeps `OUT.partial`, janis#97) |
+| A box still loading after 15 minutes: destroy it, rent another host | three RTX 3090 hosts sat 28 minutes each pulling `nvidia/cuda:12.9.1-devel-ubuntu22.04` (2026-11-29); an RTX 4090 host was ready, janis and the model installed, in 32 |
 
 ## Results so far (16k context, ceilings)
 
