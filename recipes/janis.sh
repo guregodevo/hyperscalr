@@ -5,20 +5,34 @@ if [ -n "${JANIS_RELEASE:-}" ]; then
   echo "== janis $JANIS_RELEASE (release, CUDA build)"
   if [ "$(cat /root/.janis-built 2>/dev/null)" != "release $JANIS_RELEASE" ] || ! [ -x /usr/local/bin/janis ]; then
     dpkg -s libgomp1 >/dev/null 2>&1 || { apt-get -qq update && apt-get -qq install -y libgomp1; }
-    curl -fsSL "https://github.com/guregodevo/janis/releases/download/$JANIS_RELEASE/install.sh" |
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 "https://github.com/guregodevo/janis/releases/download/$JANIS_RELEASE/install.sh" |
       JANIS_CUDA=1 JANIS_VERSION="$JANIS_RELEASE" JANIS_INSTALL_DIR=/usr/local/bin sh
     echo "release $JANIS_RELEASE" > /root/.janis-built
   fi
 else
   echo "== go"
-  GO=go1.25.0
+  GO=go1.27.4
   go version 2>/dev/null | grep -q "$GO " || {
-    curl -fsSL "https://go.dev/dl/$GO.linux-amd64.tar.gz" -o /tmp/go.tgz
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 "https://go.dev/dl/$GO.linux-amd64.tar.gz" -o /tmp/go.tgz
     rm -rf /usr/local/go && tar -C /usr/local -xzf /tmp/go.tgz
   }
 
   echo "== janis $JANIS_REF at $JANIS_COMMIT"
-  [ -d /root/janis ] || git clone -q https://github.com/guregodevo/janis.git /root/janis
+  # A clone cut off mid-way (2026-12-01: "Error in the HTTP2 framing layer",
+  # "early EOF") is tried again, over HTTP/1.1 after the first failure.
+  clone_janis() {
+    for i in 1 2 3; do
+      rm -rf /root/janis
+      if [ "$i" = 1 ]; then
+        git clone -q https://github.com/guregodevo/janis.git /root/janis && return 0
+      else
+        git -c http.version=HTTP/1.1 clone -q https://github.com/guregodevo/janis.git /root/janis && return 0
+      fi
+      echo "git clone failed (attempt $i)"; sleep 5
+    done
+    return 1
+  }
+  [ -d /root/janis ] || clone_janis
   cd /root/janis
   git cat-file -e "$JANIS_COMMIT^{commit}" 2>/dev/null || git fetch -q origin
   git checkout -q --detach "$JANIS_COMMIT"
@@ -56,7 +70,7 @@ REPO=mlx-community/$MODEL
 repo=/root/.cache/huggingface/hub/models--${REPO/\//--}
 snap=$repo/snapshots/$MODEL_REV
 mkdir -p "$snap" "$repo/refs"
-for f in $(curl -fsSL "https://huggingface.co/api/models/$REPO/revision/$MODEL_REV" | python3 -c 'import json,sys; print(" ".join(s["rfilename"] for s in json.load(sys.stdin)["siblings"]))'); do
+for f in $(curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 "https://huggingface.co/api/models/$REPO/revision/$MODEL_REV" | python3 -c 'import json,sys; print(" ".join(s["rfilename"] for s in json.load(sys.stdin)["siblings"]))'); do
   u="https://huggingface.co/$REPO/resolve/$MODEL_REV/$f"
   n=$(curl -sIL "$u" | grep -i '^content-length' | tail -1 | tr -dc 0-9)
   [ -f "$snap/$f" ] && [ "$(stat -c %s "$snap/$f")" = "$n" ] && continue
