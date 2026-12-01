@@ -21,6 +21,7 @@ var (
 // roll back) what differs.
 type pins struct {
 	JanisRef, JanisCommit string // what was asked, and the commit it named
+	JanisRelease          string // the release JanisRef names, when it carries a CUDA build: downloaded, not built
 	Model, ModelRev       string // an mlx-community model, its revision
 	Memdoor               string // a memdoor release tag
 }
@@ -44,11 +45,21 @@ func resolvePins(ctx context.Context, with []string, want pins) (pins, error) {
 	for _, w := range with {
 		switch w {
 		case "janis":
+			if p.JanisRef == "latest" {
+				var r struct {
+					TagName string `json:"tag_name"`
+				}
+				if err := getJSON(ctx, githubAPI+"/repos/guregodevo/janis/releases/latest", &r); err != nil {
+					return p, fmt.Errorf("janis latest: %w", err)
+				}
+				p.JanisRef = r.TagName
+			}
 			var c struct{ SHA string }
 			if err := getJSON(ctx, githubAPI+"/repos/guregodevo/janis/commits/"+url.PathEscape(p.JanisRef), &c); err != nil {
 				return p, fmt.Errorf("janis %s: %w", p.JanisRef, err)
 			}
 			p.JanisCommit = c.SHA
+			p.JanisRelease = janisCUDARelease(ctx, p.JanisRef)
 			var m struct{ SHA string }
 			if err := getJSON(ctx, hubAPI+"/api/models/mlx-community/"+url.PathEscape(p.Model)+"/revision/"+url.PathEscape(p.ModelRev), &m); err != nil {
 				return p, fmt.Errorf("model %s at %s: %w", p.Model, p.ModelRev, err)
@@ -69,6 +80,28 @@ func resolvePins(ctx context.Context, with []string, want pins) (pins, error) {
 		}
 	}
 	return p, nil
+}
+
+// janisCUDAAsset is the release asset a box downloads instead of building.
+const janisCUDAAsset = "janis-linux-amd64-cuda.tar.gz"
+
+// janisCUDARelease is ref when it is a janis release tag that carries the
+// CUDA build, "" otherwise (a branch, a commit, an older release, or
+// GitHub not answering): the box then builds janis as before.
+func janisCUDARelease(ctx context.Context, ref string) string {
+	var r struct {
+		TagName string `json:"tag_name"`
+		Assets  []struct{ Name string }
+	}
+	if getJSON(ctx, githubAPI+"/repos/guregodevo/janis/releases/tags/"+url.PathEscape(ref), &r) != nil || r.TagName != ref {
+		return ""
+	}
+	for _, a := range r.Assets {
+		if a.Name == janisCUDAAsset {
+			return ref
+		}
+	}
+	return ""
 }
 
 func getJSON(ctx context.Context, u string, v any) error {
@@ -93,7 +126,11 @@ func getJSON(ctx context.Context, u string, v any) error {
 func (p pins) args(with string) string {
 	s := "--with " + with
 	if p.JanisCommit != "" {
-		s += fmt.Sprintf(" --janis-ref %s --model %s --model-rev %s", p.JanisCommit, p.Model, p.ModelRev)
+		janis := p.JanisCommit
+		if p.JanisRelease != "" {
+			janis = p.JanisRelease // the tag: the commit alone would be built
+		}
+		s += fmt.Sprintf(" --janis-ref %s --model %s --model-rev %s", janis, p.Model, p.ModelRev)
 	}
 	if p.Memdoor != "" && p.Memdoor != "latest" {
 		s += " --memdoor " + p.Memdoor

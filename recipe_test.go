@@ -118,3 +118,56 @@ func TestMovingNamesAreResolvedToExactVersions(t *testing.T) {
 		t.Errorf("memdoor alone: %v, asked %v", err, asked)
 	}
 }
+
+// A JANIS RELEASE THAT CARRIES THE CUDA BUILD IS DOWNLOADED, NOT BUILT: the
+// script is told the release, and the flags that ask for the same box again
+// name the tag. A release without the build, a branch and a commit are built
+// as before.
+func TestAJanisReleaseWithTheCUDABuildIsDownloaded(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/guregodevo/janis/commits/v0.1.25", "/repos/guregodevo/janis/commits/v0.1.24", "/repos/guregodevo/janis/commits/main":
+			w.Write([]byte(`{"sha":"f72dc37da3879c7860784ac8abf2b6de1c794508"}`))
+		case "/repos/guregodevo/janis/releases/latest":
+			w.Write([]byte(`{"tag_name":"v0.1.25"}`))
+		case "/repos/guregodevo/janis/releases/tags/v0.1.25":
+			w.Write([]byte(`{"tag_name":"v0.1.25","assets":[{"name":"janis-linux-amd64"},{"name":"janis-linux-amd64-cuda.tar.gz"}]}`))
+		case "/repos/guregodevo/janis/releases/tags/v0.1.24":
+			w.Write([]byte(`{"tag_name":"v0.1.24","assets":[{"name":"janis-linux-amd64"}]}`))
+		case "/api/models/mlx-community/Qwen3.8-27B-4bit/revision/main":
+			w.Write([]byte(`{"sha":"b935172e4bb5dcd0543774a34748fb92422e3027"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	githubAPI, hubAPI = srv.URL, srv.URL
+	defer func() { githubAPI, hubAPI = "https://api.github.com", "https://huggingface.co" }()
+
+	for ref, release := range map[string]string{"latest": "v0.1.25", "v0.1.25": "v0.1.25", "v0.1.24": "", "main": ""} {
+		p, err := resolvePins(context.Background(), []string{"janis"}, pins{JanisRef: ref})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ref == "latest" {
+			ref = "v0.1.25" // the release it names now
+		}
+		if p.JanisRelease != release {
+			t.Errorf("%s: release %q, want %q", ref, p.JanisRelease, release)
+		}
+		s, err := setupScript([]string{"janis"}, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(s, "export JANIS_RELEASE="+ref+"\n"); got != (release != "") {
+			t.Errorf("%s: the script names the release: %v", ref, got)
+		}
+		again := "--janis-ref f72dc37da3879c7860784ac8abf2b6de1c794508 "
+		if release != "" {
+			again = "--janis-ref " + release + " "
+		}
+		if !strings.Contains(p.args("janis"), again) {
+			t.Errorf("%s: args %q, want %q in it", ref, p.args("janis"), again)
+		}
+	}
+}

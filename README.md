@@ -8,6 +8,7 @@ Rents GPU boxes on [vast.ai](https://vast.ai), installs [janis](https://github.c
 | One endpoint | `pool serve` takes `/v1/chat/completions` and forwards each request to a box's janis, streaming |
 | A run stays on one box | the run (`X-Memdoor-Run`) is placed by consistent hashing with bounded load; its later requests go to the same box, where its prompt cache is |
 | Freed at the end | memdoor posts `/v1/run/done` when a run ends; the run's place on its box is released |
+| No build for a release | `--janis-ref latest` (the latest janis release) or `--janis-ref vX.Y.Z`, when that janis release carries `janis-linux-amd64-cuda.tar.gz`, downloads the release's CUDA build with its `install.sh` (sha256 checked) and installs neither Go nor the toolkit's build. A branch, a commit or an older release is built on the box as before. Either way janis needs a CPU with AVX2: on a Pentium Gold G5420 it stops with SIGILL as ggml loads. |
 | Idempotent | `pool add` of a box in the ring whose janis answers is a no-op; `up --with` and `deploy` of the same versions change nothing |
 
 ## Getting started
