@@ -17,6 +17,7 @@ func (p *pins) register(fs *flag.FlagSet) {
 	fs.StringVar(&p.Model, "model", "", "with janis: the mlx-community model (default Qwen3.8-27B-4bit)")
 	fs.StringVar(&p.ModelRev, "model-rev", "", "with janis: the model's revision (default main)")
 	fs.StringVar(&p.Memdoor, "memdoor", "", "with memdoor: the release tag (default latest)")
+	fs.IntVar(&p.Slots, "slots", 0, "with janis: start janis on the box with this many requests decoded together, on port "+fmt.Sprint(janisPort)+"; ready once it answers (default 0: installed, not started)")
 }
 
 // pinnedScript resolves want for with, says what will be installed and how
@@ -37,6 +38,9 @@ func pinnedScript(ctx context.Context, with string, want pins, out io.Writer) (s
 			how = "the release's CUDA build, downloaded"
 		}
 		fmt.Fprintf(out, "janis   %s (%s, %s)\nmodel   %s at %s\n", p.JanisCommit, p.JanisRef, how, p.Model, p.ModelRev)
+	}
+	if p.Slots > 0 {
+		fmt.Fprintf(out, "serve   janis started on the box, %d slots, port %d\n", p.Slots, janisPort)
 	}
 	if strings.Contains(with, "memdoor") {
 		fmt.Fprintf(out, "memdoor %s\n", p.Memdoor)

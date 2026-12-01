@@ -24,7 +24,15 @@ type pins struct {
 	JanisRelease          string // the release JanisRef names, when it carries a CUDA build: downloaded, not built
 	Model, ModelRev       string // an mlx-community model, its revision
 	Memdoor               string // a memdoor release tag
+	// Slots, when above 0, has the box start janis itself with that many
+	// requests decoded together, on janisPort. 0: janis is installed and
+	// not started, as before.
+	Slots int
 }
+
+// janisPort is where a box's janis listens when the setup starts it: the
+// port pool add tunnels to.
+const janisPort = 8093
 
 // resolvePins turns the moving names in want ("main", the model's "main",
 // "latest") into the versions they name now, for the recipes in with.
@@ -134,6 +142,9 @@ func (p pins) args(with string) string {
 	}
 	if p.Memdoor != "" && p.Memdoor != "latest" {
 		s += " --memdoor " + p.Memdoor
+	}
+	if p.Slots > 0 {
+		s += fmt.Sprintf(" --slots %d", p.Slots)
 	}
 	return s
 }

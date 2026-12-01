@@ -87,3 +87,29 @@ done
 for old in "$repo"/snapshots/*; do [ "$old" = "$snap" ] || rm -rf "$old"; done
 echo "$MODEL_REV" > "$repo/refs/main"
 echo "model $MODEL $MODEL_REV" >> /root/hyperscalr-manifest.new
+
+# With --slots the box serves the model itself: no ssh to start janis. A
+# janis already serving these versions and slots is left alone; another is
+# replaced. The setup is ready only once /health answers, and fails when
+# janis holds no GPU memory (it would decode on the CPU).
+if [ -n "${JANIS_SLOTS:-}" ]; then
+  echo "== janis serve: $MODEL, $JANIS_SLOTS slots, port $JANIS_PORT"
+  serving="$JANIS_COMMIT $MODEL $MODEL_REV $JANIS_SLOTS $JANIS_PORT"
+  health() { curl -fs -o /dev/null --max-time 5 "http://127.0.0.1:$JANIS_PORT/health"; }
+  if [ "$(cat /root/.janis-serving 2>/dev/null)" != "$serving" ] || ! health; then
+    rm -f /root/.janis-serving
+    pkill -f "janis serve" || true
+    sleep 2
+    JANIS_PARALLEL=$JANIS_SLOTS JANIS_GGML_DEVICE=gpu setsid -f /usr/local/bin/janis serve \
+      --host 127.0.0.1 --port "$JANIS_PORT" --model "$MODEL" < /dev/null >> "/root/janis-$JANIS_PORT.log" 2>&1
+    for i in $(seq 1 200); do health && break; sleep 3; done
+    health
+    used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | sort -n | tail -1)
+    if [ "${used:-0}" -lt 1000 ]; then
+      echo "janis answers but holds ${used:-0} MiB of GPU memory: it is not on the GPU"
+      false
+    fi
+    echo "$serving" > /root/.janis-serving
+  fi
+  echo "serve $MODEL slots $JANIS_SLOTS port $JANIS_PORT" >> /root/hyperscalr-manifest.new
+fi
