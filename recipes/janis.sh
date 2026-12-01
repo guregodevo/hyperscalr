@@ -1,9 +1,9 @@
 # janis: Go, janis built with ggml's CUDA kernels at JANIS_COMMIT, MODEL at
 # MODEL_REV.
 echo "== go"
-GO=go1.25.0
+GO=go1.27.4
 go version 2>/dev/null | grep -q "$GO " || {
-  curl -fsSL "https://go.dev/dl/$GO.linux-amd64.tar.gz" -o /tmp/go.tgz
+  curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 "https://go.dev/dl/$GO.linux-amd64.tar.gz" -o /tmp/go.tgz
   rm -rf /usr/local/go && tar -C /usr/local -xzf /tmp/go.tgz
 }
 
@@ -43,7 +43,7 @@ REPO=mlx-community/$MODEL
 repo=/root/.cache/huggingface/hub/models--${REPO/\//--}
 snap=$repo/snapshots/$MODEL_REV
 mkdir -p "$snap" "$repo/refs"
-for f in $(curl -fsSL "https://huggingface.co/api/models/$REPO/revision/$MODEL_REV" | python3 -c 'import json,sys; print(" ".join(s["rfilename"] for s in json.load(sys.stdin)["siblings"]))'); do
+for f in $(curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 "https://huggingface.co/api/models/$REPO/revision/$MODEL_REV" | python3 -c 'import json,sys; print(" ".join(s["rfilename"] for s in json.load(sys.stdin)["siblings"]))'); do
   u="https://huggingface.co/$REPO/resolve/$MODEL_REV/$f"
   n=$(curl -sIL "$u" | grep -i '^content-length' | tail -1 | tr -dc 0-9)
   [ -f "$snap/$f" ] && [ "$(stat -c %s "$snap/$f")" = "$n" ] && continue
