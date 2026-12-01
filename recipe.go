@@ -36,6 +36,9 @@ func setupScript(with []string, p pins) (string, error) {
 	vars := [][2]string{}
 	if slices.Contains(with, "janis") {
 		vars = append(vars, [2]string{"JANIS_REF", p.JanisRef}, [2]string{"JANIS_COMMIT", p.JanisCommit}, [2]string{"MODEL", p.Model}, [2]string{"MODEL_REV", p.ModelRev})
+		if p.JanisRelease != "" {
+			vars = append(vars, [2]string{"JANIS_RELEASE", p.JanisRelease})
+		}
 	}
 	if slices.Contains(with, "memdoor") {
 		vars = append(vars, [2]string{"MEMDOOR_RELEASE", p.Memdoor})

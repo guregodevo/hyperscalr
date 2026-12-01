@@ -8,6 +8,7 @@ Rents GPU boxes on [vast.ai](https://vast.ai), installs [janis](https://github.c
 | One endpoint | `pool serve` takes `/v1/chat/completions` and forwards each request to a box's janis, streaming |
 | A run stays on one box | the run (`X-Memdoor-Run`) is placed by consistent hashing with bounded load; its later requests go to the same box, where its prompt cache is |
 | Freed at the end | memdoor posts `/v1/run/done` when a run ends; the run's place on its box is released |
+| No build for a release | `--janis-ref latest` (the latest janis release) or `--janis-ref vX.Y.Z`, when that janis release carries `janis-linux-amd64-cuda.tar.gz`, downloads the release's CUDA build with its `install.sh` (sha256 checked) and installs neither Go nor the toolkit's build. A branch, a commit or an older release is built on the box as before. Either way janis needs a CPU with AVX2: on a Pentium Gold G5420 it stops with SIGILL as ggml loads. |
 | Idempotent | `pool add` of a box in the ring whose janis answers is a no-op; `up --with` and `deploy` of the same versions change nothing |
 
 ## Getting started
@@ -80,7 +81,14 @@ The figures are ceilings. Checked against janis, one stream (Inkling 2 Mini, 202
 | RTX A6000 | ~7k | 184 tok/s | 45.7 | 25% |
 | RTX 5090 | ~1.9k | 431.5 tok/s | 82.2 | 19% |
 
-janis decodes Inkling one request at a time: with `JANIS_PARALLEL` 4, 8 or 16 on the RTX 5090 the requests queued and the box made 79 tok/s each time, against ceilings of 654, 777 and 973.
+Many streams on one RTX 5090, ~1,400-token prompts, 1,024 out (2026-11-29, #12, #16):
+
+| Model | Streams | Ceiling | janis | Share | $/M out | Cheapest OpenRouter host |
+|---|---|---|---|---|---|---|
+| Qwen3.8-27B 4-bit | 12 | ~870 tok/s | 312.8 | 36% | 0.435 at $0.49/h | StreamLake, $1.05 |
+| Inkling 2 Mini 4-bit | 40 | 1,539 tok/s | 462.5 | 30% | 0.378 at $0.63/h | Darkbloom, $0.105 |
+
+The 27B on a box costs less than the API from 4 streams. With ~16k-token prompts it does not: 2 streams fit ($2.58/M), 4 with janis's `JANIS_KV=q8_0` ($2.16/M). Inkling cannot reach Darkbloom on one 5090: $0.105/M needs 1,667 tok/s at $0.63/h, above the ceiling. The janis settings and the full sweeps are in janis's `docs/performance.md`.
 
 vast.ai's FLOPS figure is FP32 without tensor cores, so a card marked `compute` may still be memory bound.
 
