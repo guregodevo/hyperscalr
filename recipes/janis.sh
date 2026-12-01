@@ -8,7 +8,21 @@ go version 2>/dev/null | grep -q "$GO " || {
 }
 
 echo "== janis $JANIS_REF at $JANIS_COMMIT"
-[ -d /root/janis ] || git clone -q https://github.com/guregodevo/janis.git /root/janis
+# A clone cut off mid-way (2026-12-01: "Error in the HTTP2 framing layer",
+# "early EOF") is tried again, over HTTP/1.1 after the first failure.
+clone_janis() {
+  for i in 1 2 3; do
+    rm -rf /root/janis
+    if [ "$i" = 1 ]; then
+      git clone -q https://github.com/guregodevo/janis.git /root/janis && return 0
+    else
+      git -c http.version=HTTP/1.1 clone -q https://github.com/guregodevo/janis.git /root/janis && return 0
+    fi
+    echo "git clone failed (attempt $i)"; sleep 5
+  done
+  return 1
+}
+[ -d /root/janis ] || clone_janis
 cd /root/janis
 git cat-file -e "$JANIS_COMMIT^{commit}" 2>/dev/null || git fetch -q origin
 git checkout -q --detach "$JANIS_COMMIT"
