@@ -213,7 +213,7 @@ func poolUpCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer
 		},
 		add: func(ctx context.Context, id int64) error {
 			tunnel := func() (string, error) { return sshTunnel(ctx, c, id, janisPort) }
-			return addBox(ctx, "http://"+*addr, fmt.Sprint(id), tunnel, out)
+			return addBox(ctx, "http://"+*addr, fmt.Sprint(id), o.want.Slots, tunnel, out)
 		},
 	}
 	return u.run(ctx)
