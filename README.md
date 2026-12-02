@@ -23,10 +23,10 @@ hyperscalr key add                              # your ~/.ssh public key, once p
 
    ```bash
    hyperscalr up --count 10 --gpu "A40,RTX 6000Ada" --min-gpu-ram 45 --max-price 1.2 \
-     --with janis,memdoor --model Inkling-2-Mini-4bit
+     --with janis,memdoor --model Inkling-2-Mini-4bit --slots 2
    ```
 
-2. Start janis on each box.
+2. With `--slots` each box has started janis itself, and step 2 is done. Without it, start janis on each box.
 
    ```bash
    for id in ID1 ID2 ...; do
@@ -126,6 +126,7 @@ Without run done the pool counted finished runs, put three live runs on a 2-slot
 | `hyperscalr up … --replace-after 15m` | destroys an instance not running after that long and rents the next cheapest match on another host, up to 3 times; without it `up` waits on the first |
 | `hyperscalr up … --count N` | rents the N cheapest matching offers in one command, one instance each, and waits for each |
 | `hyperscalr up … --with janis,memdoor` | also installs them, and returns when they are ready (below) |
+| `hyperscalr up … --with janis --slots S` | the box also starts janis with S requests decoded together, on port 8093, and is ready only once janis answers `/health` on the GPU; without `--slots` janis is installed and not started |
 | `hyperscalr up … --onstart SCRIPT --ready` | runs your own script at start and waits until it writes `/root/hyperscalr-ready`; a script that writes `/root/hyperscalr-failed` ends the wait with the end of `/root/hyperscalr-setup.log` |
 | `hyperscalr deploy ID --with janis,memdoor` | installs them on a running instance, or upgrades what has another version |
 | `hyperscalr recipe janis,memdoor` | prints the setup script `--with` runs |
@@ -163,6 +164,7 @@ An image must be pinned to a tag or a digest. `:latest` is refused: a moving tag
 ```bash
 hyperscalr up --gpu "RTX 5090" --with janis,memdoor    # returns when both are installed
 hyperscalr ssh ID 'janis serve --port 8093 --model Qwen3.8-27B-4bit'
+hyperscalr up --gpu "RTX 5090" --with janis --slots 4   # or: the box starts janis itself, 4 slots, port 8093
 hyperscalr deploy ID --with janis,memdoor              # later: upgrade what has a newer version
 hyperscalr stop ID                                     # done: destroyed
 hyperscalr stop ID --keep                              # or kept: hyperscalr start ID && hyperscalr wait ID

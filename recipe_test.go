@@ -171,3 +171,50 @@ func TestAJanisReleaseWithTheCUDABuildIsDownloaded(t *testing.T) {
 		}
 	}
 }
+
+// --SLOTS HAS THE BOX START JANIS: the script exports the slot count and the
+// port, starts janis with them, and is ready only after /health answers.
+// Without --slots the script exports neither, so the serve step does not run:
+// janis is installed and not started, as before.
+func TestSlotsHasTheBoxStartJanis(t *testing.T) {
+	p := pinned
+	p.Slots = 4
+	s, err := setupScript([]string{"janis"}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"export JANIS_SLOTS=4\n",
+		"export JANIS_PORT=8093\n",
+		"JANIS_PARALLEL=$JANIS_SLOTS",
+		`--port "$JANIS_PORT" --model "$MODEL"`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("no %q in the script", want)
+		}
+	}
+	if serve, ready := strings.Index(s, "== janis serve"), strings.Index(s, "touch /root/hyperscalr-ready"); serve < 0 || serve > ready {
+		t.Errorf("janis serve at %d, ready at %d: want janis started before the box is ready", serve, ready)
+	}
+	f := filepath.Join(t.TempDir(), "setup.sh")
+	if err := os.WriteFile(f, []byte(s), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("bash", "-n", f).CombinedOutput(); err != nil {
+		t.Errorf("bash -n: %v\n%s", err, out)
+	}
+
+	plain, err := setupScript([]string{"janis"}, pinned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(plain, "export JANIS_SLOTS") || strings.Contains(plain, "export JANIS_PORT") {
+		t.Error("without --slots the script exports no slot count: janis must not be started")
+	}
+	if !strings.Contains(p.args("janis"), " --slots 4") || strings.Contains(pinned.args("janis"), "--slots") {
+		t.Errorf("the same versions again: %q with slots, %q without", p.args("janis"), pinned.args("janis"))
+	}
+	if _, err := setupScript([]string{"memdoor"}, pins{Memdoor: "v1.840.0", Slots: 2}); err == nil {
+		t.Error("--slots without janis in --with: want an error")
+	}
+}

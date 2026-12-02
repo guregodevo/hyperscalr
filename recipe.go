@@ -33,11 +33,20 @@ func setupScript(with []string, p pins) (string, error) {
 			return "", fmt.Errorf("no recipe %q: hyperscalr installs %s", w, strings.Join(recipes, ", "))
 		}
 	}
+	if p.Slots < 0 {
+		return "", fmt.Errorf("--slots %d: 0 or more", p.Slots)
+	}
+	if p.Slots > 0 && !slices.Contains(with, "janis") {
+		return "", fmt.Errorf("--slots starts janis: it needs janis in --with")
+	}
 	vars := [][2]string{}
 	if slices.Contains(with, "janis") {
 		vars = append(vars, [2]string{"JANIS_REF", p.JanisRef}, [2]string{"JANIS_COMMIT", p.JanisCommit}, [2]string{"MODEL", p.Model}, [2]string{"MODEL_REV", p.ModelRev})
 		if p.JanisRelease != "" {
 			vars = append(vars, [2]string{"JANIS_RELEASE", p.JanisRelease})
+		}
+		if p.Slots > 0 {
+			vars = append(vars, [2]string{"JANIS_SLOTS", fmt.Sprint(p.Slots)}, [2]string{"JANIS_PORT", fmt.Sprint(janisPort)})
 		}
 	}
 	if slices.Contains(with, "memdoor") {
