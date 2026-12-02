@@ -17,6 +17,7 @@ func (p *pins) register(fs *flag.FlagSet) {
 	fs.StringVar(&p.Model, "model", "", "with janis: the mlx-community model (default Qwen3.8-27B-4bit)")
 	fs.StringVar(&p.ModelRev, "model-rev", "", "with janis: the model's revision (default main)")
 	fs.StringVar(&p.Memdoor, "memdoor", "", "with memdoor: the release tag (default latest)")
+	fs.DurationVar(&p.Guard, "guard", defaultGuard, "with --slots: the box destroys itself after this long with no model call, whatever the pool and this host do (0: no guard)")
 	fs.IntVar(&p.Slots, "slots", 0, "with janis: start janis on the box with this many requests decoded together, on port "+fmt.Sprint(janisPort)+"; ready once it answers (default 0: installed, not started)")
 }
 
@@ -41,6 +42,9 @@ func pinnedScript(ctx context.Context, with string, want pins, out io.Writer) (s
 	}
 	if p.Slots > 0 {
 		fmt.Fprintf(out, "serve   janis started on the box, %d slots, port %d\n", p.Slots, janisPort)
+		if p.Guard > 0 {
+			fmt.Fprintf(out, "guard   the box destroys itself after %s with no model call (--guard 0: never)\n", p.Guard)
+		}
 	}
 	if strings.Contains(with, "memdoor") {
 		fmt.Fprintf(out, "memdoor %s\n", p.Memdoor)

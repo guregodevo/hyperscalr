@@ -112,4 +112,35 @@ if [ -n "${JANIS_SLOTS:-}" ]; then
     echo "$serving" > /root/.janis-serving
   fi
   echo "serve $MODEL slots $JANIS_SLOTS port $JANIS_PORT" >> /root/hyperscalr-manifest.new
+
+  # The guard: the box destroys itself after JANIS_GUARD_MIN minutes with no
+  # model call, whatever the pool and the host that rented it do. A model
+  # call is the GPU at 5% or more in a sample taken every 5 s. It uses the
+  # key vast.ai gives the container, which is in PID 1's environment and
+  # not in an ssh session's. Each setup starts it again, from 0 minutes.
+  pkill -f /usr/local/bin/hyperscalr-guard || true
+  if [ "${JANIS_GUARD_MIN:-0}" -gt 0 ]; then
+    cat > /usr/local/bin/hyperscalr-guard <<'GUARD'
+#!/bin/bash
+# hyperscalr-guard MINUTES: destroy this instance after MINUTES with no model call.
+var() { tr '\0' '\n' < /proc/1/environ | sed -n "s/^$1=//p"; }
+id=$(var CONTAINER_ID); key=$(var CONTAINER_API_KEY)
+[ -n "$id" ] && [ -n "$key" ] || { echo "no CONTAINER_ID or CONTAINER_API_KEY: the guard cannot destroy this box"; exit 1; }
+limit=$(( $1 * 60 )); last=$(date +%s)
+echo "$(date -u +%FT%TZ) guarding instance $id: destroyed after $1 min with no model call"
+while sleep 5; do
+  now=$(date +%s)
+  u=$(nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits 2>/dev/null | sort -n | tail -1)
+  [ "${u:-0}" -ge 5 ] && last=$now
+  [ $((now - last)) -lt "$limit" ] && continue
+  echo "$(date -u +%FT%TZ) no model call for $1 min: destroying instance $id"
+  curl -fsS -m 30 -X DELETE -H "Authorization: Bearer $key" "https://console.vast.ai/api/v0/instances/$id/" && exit 0
+  echo "$(date -u +%FT%TZ) the destroy failed: again in a minute"
+  sleep 55
+done
+GUARD
+    chmod +x /usr/local/bin/hyperscalr-guard
+    setsid -f /usr/local/bin/hyperscalr-guard "$JANIS_GUARD_MIN" < /dev/null >> /root/hyperscalr-guard.log 2>&1
+    echo "guard $JANIS_GUARD_MIN min" >> /root/hyperscalr-manifest.new
+  fi
 fi
