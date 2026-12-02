@@ -29,6 +29,17 @@ type Member struct {
 	// (https://host:port), for a pool that redirects. "" on a box reached
 	// only through the pool.
 	Public string `json:"public,omitempty"`
+	// Host is the box's name in its grants and its usage reports: what its
+	// janis was started with (the instance's label). "": the ID.
+	Host string `json:"host,omitempty"`
+}
+
+// GrantHost is the name a grant for this box carries.
+func (m Member) GrantHost() string {
+	if m.Host != "" {
+		return m.Host
+	}
+	return m.ID
 }
 
 // slots is the runs a box holds before a packed ring uses the next.

@@ -65,7 +65,7 @@ func grantKey() (ed25519.PrivateKey, error) {
 // grantURL is where a placed call is sent on to: the box's public address,
 // the chat path, and a grant for this key, run, model and box.
 func grantURL(priv ed25519.PrivateKey, c pool.Call, expires time.Time, maxTokens int) (string, error) {
-	g, err := grant.Sign(priv, grant.Grant{Key: c.Key, Model: c.Model, Run: c.Run, Host: c.Box.ID, Expires: expires.Unix(), MaxTokens: maxTokens})
+	g, err := grant.Sign(priv, grant.Grant{Key: c.Key, Model: c.Model, Run: c.Run, Host: c.Box.GrantHost(), Expires: expires.Unix(), MaxTokens: maxTokens})
 	if err != nil {
 		return "", err
 	}

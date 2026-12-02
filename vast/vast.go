@@ -350,7 +350,9 @@ func (s Spec) Validate() error {
 	return nil
 }
 
-func newLabel() string {
+// NewLabel mints an instance's name: known before the rental, so what the
+// box is started with can be derived from it.
+func NewLabel() string {
 	b := make([]byte, 6)
 	rand.Read(b)
 	return "hyperscalr-" + hex.EncodeToString(b)
@@ -363,7 +365,7 @@ func (c *Client) Create(ctx context.Context, offerID int64, s Spec) (int64, stri
 		return 0, "", err
 	}
 	if s.Label == "" {
-		s.Label = newLabel()
+		s.Label = NewLabel()
 	}
 	body := map[string]any{
 		"client_id": "me",

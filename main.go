@@ -229,6 +229,9 @@ type upOpts struct {
 	count                      int
 	// rented, when set, is told each instance as it is rented, before any wait.
 	rented func(id int64)
+	// boxEnv, when set, is the environment each box is started with, from
+	// the label minted for it: what differs from box to box.
+	boxEnv func(label string) map[string]string
 	// each, when set, is told how each instance's wait ended (id 0: it was
 	// destroyed and no other host was left), and a failed one no longer
 	// ends the command: the others are still waited on.
@@ -337,6 +340,18 @@ func rentBoxes(ctx context.Context, c *vast.Client, o upOpts, out io.Writer) err
 		return fmt.Errorf("offer %d has no bid price: pass --bid-price", offerID)
 	}
 	rent := func(ctx context.Context, oid int64) (int64, error) {
+		spec := spec
+		if o.boxEnv != nil {
+			spec.Label = vast.NewLabel()
+			env := map[string]string{}
+			for k, v := range spec.Env {
+				env[k] = v
+			}
+			for k, v := range o.boxEnv(spec.Label) {
+				env[k] = v
+			}
+			spec.Env = env
+		}
 		id, label, err := c.Create(ctx, oid, spec)
 		if err == nil {
 			fmt.Fprintf(out, "instance %d (%s) rented from offer %d\n", id, label, oid)

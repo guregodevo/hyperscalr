@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +24,7 @@ import (
 // before any wait, so an interrupted pool up leaves no box pool down misses.
 type poolState struct {
 	Addr  string  `json:"addr"`
+	Admin string  `json:"admin,omitempty"` // where the ring is changed, when not on Addr (a public pool)
 	PID   int     `json:"pid,omitempty"`
 	Model string  `json:"model"`
 	Slots int     `json:"slots"`
@@ -82,6 +85,11 @@ func (st poolState) save() error {
 type poolUp struct {
 	count, slots int
 	model, addr  string
+	// admin, when set, is where the ring is read and changed: a public
+	// pool keeps those routes off addr.
+	admin string
+	// said, when set, replaces the line of variables for memdoor.
+	said string
 	// alive is the ids of the account's instances.
 	alive func(context.Context) (map[int64]bool, error)
 	// serve starts the pool at addr unless one answers there; pid is the
@@ -120,7 +128,7 @@ func (u poolUp) run(ctx context.Context) error {
 			fmt.Fprintf(u.out, "instance %d is gone: dropped from the pool\n", id)
 		}
 	}
-	st.Boxes, st.Model, st.Slots, st.Addr = kept, u.model, u.slots, u.addr
+	st.Boxes, st.Model, st.Slots, st.Addr, st.Admin = kept, u.model, u.slots, u.addr, u.admin
 	pid, err := u.serve(ctx, u.addr)
 	if err != nil {
 		return err
@@ -177,7 +185,11 @@ func (u poolUp) run(ctx context.Context) error {
 	if serving == 0 {
 		return errors.New("no box serves; `hyperscalr pool down` destroys what was rented")
 	}
-	fmt.Fprintf(u.out, "export AI_GATEWAY_BASE_URL=http://%s/v1 AI_GATEWAY_API=chat AI_GATEWAY_TOKEN=unused MEMDOOR_MODEL=%s\n", u.addr, u.model)
+	if u.said != "" {
+		fmt.Fprintln(u.out, u.said)
+	} else {
+		fmt.Fprintf(u.out, "export AI_GATEWAY_BASE_URL=http://%s/v1 AI_GATEWAY_API=chat AI_GATEWAY_TOKEN=unused MEMDOOR_MODEL=%s\n", u.addr, u.model)
+	}
 	fmt.Fprintln(u.out, "`hyperscalr pool down` destroys the boxes and stops the pool")
 	return nil
 }
@@ -191,6 +203,9 @@ func poolUpCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer
 	count := flags.Int("count", 1, "boxes the pool has when this returns")
 	addr := flags.String("addr", strings.TrimPrefix(defaultPool, "http://"), "address the pool serves on")
 	idle := flags.Duration("idle", 0, "destroy a box that had no run for this long (0: never)")
+	public := flags.Bool("public", false, "the boxes face the internet: each maps janis's port, answers only a grant this endpoint signed, and the pool is started with --auth --redirect (API keys: hyperscalr apikey add)")
+	admin := flags.String("admin", "127.0.0.1:18901", "with --public: address of the routes that change the ring")
+	usageURL := flags.String("usage-url", "", "with --public: where the boxes post what each call cost, this endpoint's address as they reach it (https://HOST/v1/usage); none: no report")
 	pack := flags.Bool("pack", false, "the pool fills a box to its slots before using the next (pool serve --pack)")
 	maxSpend := flags.Float64("max-spend", 0, "dollars the pool's boxes may cost in all; at it no new run is placed and each box is destroyed when its runs end (0: no ceiling)")
 	flags.DurationVar(&o.readyTimeout, "ready-timeout", time.Hour, "how long to wait for a box's setup")
@@ -212,11 +227,26 @@ func poolUpCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer
 	}
 	// A setup outlasts the command's own limit; each wait has its own.
 	ctx = context.WithoutCancel(ctx)
+	ring, said := *addr, ""
+	if *public {
+		env, err := publicBoxEnv(*usageURL)
+		if err != nil {
+			return err
+		}
+		o.boxEnv = env
+		ring = *admin
+		said = fmt.Sprintf("an API key for each client: hyperscalr apikey add NAME\nexport AI_GATEWAY_BASE_URL=http://%s/v1 AI_GATEWAY_API=chat AI_GATEWAY_TOKEN=<key> MEMDOOR_MODEL=%s", *addr, o.want.Model)
+	} else if *usageURL != "" {
+		return errors.New("--usage-url needs --public")
+	}
 	u := poolUp{
-		count: *count, slots: o.want.Slots, model: o.want.Model, addr: *addr, out: out,
+		count: *count, slots: o.want.Slots, model: o.want.Model, addr: *addr, out: out, said: said, admin: adminOf(*public, *admin),
 		alive: func(ctx context.Context) (map[int64]bool, error) { return instanceIDs(ctx, c) },
 		serve: func(ctx context.Context, addr string) (int, error) {
 			var args []string
+			if *public {
+				args = append(args, "--auth", "--redirect", "--admin", *admin)
+			}
 			if *pack {
 				args = append(args, "--pack")
 			}
@@ -226,7 +256,7 @@ func poolUpCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer
 			if *maxSpend > 0 {
 				args = append(args, "--max-spend", fmt.Sprint(*maxSpend))
 			}
-			return startPool(ctx, addr, args, out)
+			return startPool(ctx, addr, ring, args, out)
 		},
 		spent: func() (float64, float64) {
 			cost := 0.0
@@ -245,7 +275,18 @@ func poolUpCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer
 		},
 		add: func(ctx context.Context, id int64) error {
 			tunnel := func() (string, error) { return sshTunnel(ctx, c, id, janisPort) }
-			return addBox(ctx, "http://"+*addr, fmt.Sprint(id), o.want.Slots, "", tunnel, out)
+			at, host := "", ""
+			if *public {
+				in, err := c.Instance(ctx, id)
+				if err != nil {
+					return err
+				}
+				if at = in.Endpoint(fmt.Sprintf("%d/tcp", janisPort)); at == "" {
+					return fmt.Errorf("vast.ai mapped no public port to janis's %d", janisPort)
+				}
+				host = in.Label
+			}
+			return addBox(ctx, "http://"+ring, fmt.Sprint(id), o.want.Slots, at, host, tunnel, out)
 		},
 	}
 	return u.run(ctx)
@@ -254,8 +295,10 @@ func poolUpCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer
 // startPool starts `hyperscalr pool serve` on addr in a process of its own,
 // unless a pool answers there. The process outlives this command; its
 // output goes to pool.log beside the state.
-func startPool(ctx context.Context, addr string, args []string, out io.Writer) (int, error) {
-	if _, err := fetchRing(ctx, "http://"+addr); err == nil {
+// ring is where the pool's ring is read: addr, or a public pool's admin
+// address.
+func startPool(ctx context.Context, addr, ring string, args []string, out io.Writer) (int, error) {
+	if _, err := fetchRing(ctx, "http://"+ring); err == nil {
 		fmt.Fprintf(out, "pool already serving on http://%s\n", addr)
 		return 0, nil
 	}
@@ -286,7 +329,7 @@ func startPool(ctx context.Context, addr string, args []string, out io.Writer) (
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
 	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); {
-		if _, err := fetchRing(ctx, "http://"+addr); err == nil {
+		if _, err := fetchRing(ctx, "http://"+ring); err == nil {
 			fmt.Fprintf(out, "pool serving on http://%s (pid %d, log %s)\n", addr, pid, logPath)
 			return pid, nil
 		}
@@ -367,7 +410,11 @@ func stopPool(ctx context.Context, st poolState, out io.Writer) error {
 	if st.PID == 0 {
 		return nil
 	}
-	if _, err := fetchRing(ctx, "http://"+st.Addr); err != nil {
+	ring := st.Addr
+	if st.Admin != "" {
+		ring = st.Admin
+	}
+	if _, err := fetchRing(ctx, "http://"+ring); err != nil {
 		fmt.Fprintf(out, "the pool on http://%s was stopped already\n", st.Addr)
 		return nil
 	}
@@ -403,4 +450,43 @@ func instanceIDs(ctx context.Context, c *vast.Client) (map[int64]bool, error) {
 		m[i.ID] = true
 	}
 	return m, err
+}
+
+func adminOf(public bool, admin string) string {
+	if public {
+		return admin
+	}
+	return ""
+}
+
+// publicBoxEnv is what each box of a public pool is started with, from its
+// label: janis's port mapped to the internet, the endpoint's grant key,
+// the box's name in its grants, and, with usageURL, where and with what
+// key it reports usage. The recipe reads them from PID 1's environment.
+func publicBoxEnv(usageURL string) (func(label string) map[string]string, error) {
+	priv, err := grantKey()
+	if err != nil {
+		return nil, err
+	}
+	pub := enc(priv.Public().(ed25519.PublicKey))
+	var master []byte
+	if usageURL != "" {
+		if u, err := url.Parse(usageURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return nil, errors.New("--usage-url is http(s)://HOST/v1/usage")
+		}
+		if master, err = usageMaster(); err != nil {
+			return nil, err
+		}
+	}
+	return func(label string) map[string]string {
+		env := map[string]string{
+			fmt.Sprintf("-p %d:%d", janisPort, janisPort): "1",
+			"JANIS_GRANT_KEY":  pub,
+			"JANIS_GRANT_HOST": label,
+		}
+		if master != nil {
+			env["JANIS_USAGE_URL"], env["JANIS_USAGE_KEY"] = usageURL, hostUsageKey(master, label)
+		}
+		return env
+	}, nil
 }

@@ -94,14 +94,27 @@ echo "model $MODEL $MODEL_REV" >> /root/hyperscalr-manifest.new
 # janis holds no GPU memory (it would decode on the CPU).
 if [ -n "${JANIS_SLOTS:-}" ]; then
   echo "== janis serve: $MODEL, $JANIS_SLOTS slots, port $JANIS_PORT"
-  serving="$JANIS_COMMIT $MODEL $MODEL_REV $JANIS_SLOTS $JANIS_PORT"
+  # A box of a public pool (pool up --public) was rented with the endpoint's
+  # grant key in the container's environment: janis then listens on every
+  # address and answers a model call only to a grant the endpoint signed
+  # for this box. With no grant key it listens on localhost only, as before.
+  boxenv() { tr '\0' '\n' < /proc/1/environ | sed -n "s/^$1=//p"; }
+  bind=127.0.0.1
+  export JANIS_GRANT_KEY=$(boxenv JANIS_GRANT_KEY) JANIS_GRANT_HOST=$(boxenv JANIS_GRANT_HOST)
+  export JANIS_USAGE_URL=$(boxenv JANIS_USAGE_URL) JANIS_USAGE_KEY=$(boxenv JANIS_USAGE_KEY)
+  if [ -n "$JANIS_GRANT_KEY" ]; then
+    bind=0.0.0.0
+  else
+    unset JANIS_GRANT_KEY JANIS_GRANT_HOST JANIS_USAGE_URL JANIS_USAGE_KEY
+  fi
+  serving="$JANIS_COMMIT $MODEL $MODEL_REV $JANIS_SLOTS $JANIS_PORT $bind ${JANIS_GRANT_KEY:-} ${JANIS_USAGE_URL:-}"
   health() { curl -fs -o /dev/null --max-time 5 "http://127.0.0.1:$JANIS_PORT/health"; }
   if [ "$(cat /root/.janis-serving 2>/dev/null)" != "$serving" ] || ! health; then
     rm -f /root/.janis-serving
     pkill -f "janis serve" || true
     sleep 2
     JANIS_PARALLEL=$JANIS_SLOTS JANIS_GGML_DEVICE=gpu setsid -f /usr/local/bin/janis serve \
-      --host 127.0.0.1 --port "$JANIS_PORT" --model "$MODEL" < /dev/null >> "/root/janis-$JANIS_PORT.log" 2>&1
+      --host "$bind" --port "$JANIS_PORT" --model "$MODEL" < /dev/null >> "/root/janis-$JANIS_PORT.log" 2>&1
     for i in $(seq 1 200); do health && break; sleep 3; done
     health
     used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | sort -n | tail -1)

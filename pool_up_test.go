@@ -225,3 +225,29 @@ func TestPoolUpAtTheCeilingRentsNothing(t *testing.T) {
 		t.Fatalf("pool up at the ceiling: %v\n%s", err, a.out.String())
 	}
 }
+
+func TestAPublicBoxIsStartedWithItsOwnNameAndUsageKey(t *testing.T) {
+	newAccount(t)
+	env, err := publicBoxEnv("https://endpoint.example/v1/usage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := env("hyperscalr-aaa"), env("hyperscalr-bbb")
+	master, _ := usageMaster()
+	if a["-p 8093:8093"] != "1" || a["JANIS_GRANT_HOST"] != "hyperscalr-aaa" || a["JANIS_USAGE_URL"] != "https://endpoint.example/v1/usage" {
+		t.Fatalf("box a: %v", a)
+	}
+	if a["JANIS_GRANT_KEY"] == "" || a["JANIS_GRANT_KEY"] != b["JANIS_GRANT_KEY"] {
+		t.Fatalf("the grant key is the endpoint's, the same on every box: %q %q", a["JANIS_GRANT_KEY"], b["JANIS_GRANT_KEY"])
+	}
+	if a["JANIS_USAGE_KEY"] != hostUsageKey(master, "hyperscalr-aaa") || a["JANIS_USAGE_KEY"] == b["JANIS_USAGE_KEY"] {
+		t.Fatal("each box has its own usage key, the one the ledger checks its reports with")
+	}
+	none, _ := publicBoxEnv("")
+	if _, ok := none("x")["JANIS_USAGE_URL"]; ok {
+		t.Fatal("no --usage-url: the box is told to report")
+	}
+	if _, err := publicBoxEnv("endpoint.example"); err == nil {
+		t.Fatal("a usage address with no scheme was taken")
+	}
+}
