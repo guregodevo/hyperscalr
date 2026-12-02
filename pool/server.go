@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +27,8 @@ type Server struct {
 	idle   map[string]time.Time // when each box last had no steps
 	now    func() time.Time
 	check  func(string) (string, bool) // the API key check, nil for none
+	limits Limits                      // per key, zero for none
+	keys   map[string]*keyUse          // a key's calls in flight and its rate
 	save   func(Snapshot)              // keeps the ring across a restart, nil for none
 	saved  uint64                      // the ring's version at the last save
 	closed bool                        // the dollar ceiling is reached: no new run
@@ -86,7 +89,7 @@ func (s *Server) Admin() http.Handler {
 }
 
 func (s *Server) apiRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("POST /v1/chat/completions", s.keyed(s.Chat))
+	mux.HandleFunc("POST /v1/chat/completions", s.keyed(s.limited(s.Chat)))
 	mux.HandleFunc("POST /v1/run/done", s.keyed(s.kept(s.RunDone)))
 }
 
@@ -147,6 +150,77 @@ func (s *Server) RequireKey(check func(key string) (id string, ok bool)) {
 	s.mu.Lock()
 	s.check = check
 	s.mu.Unlock()
+}
+
+// Limits bound what one key may ask of a keyed pool. Zero is no limit.
+type Limits struct {
+	PerMinute  int // chat calls a minute; a key may burst to this many at once
+	Concurrent int // chat calls in flight
+}
+
+// Limit sets the limits of every key. A call past one gets 429 with
+// Retry-After before a box is chosen. /v1/run/done is never limited: a
+// client must always be able to end its run.
+func (s *Server) Limit(l Limits) {
+	s.mu.Lock()
+	s.limits, s.keys = l, map[string]*keyUse{}
+	s.mu.Unlock()
+}
+
+// keyUse is one key's calls in flight and its token bucket.
+type keyUse struct {
+	inFlight int
+	tokens   float64
+	at       time.Time
+}
+
+// admit counts a call of key id in, or says how long to wait. done must be
+// called when an admitted call ends.
+func (s *Server) admit(id string) (done func(), retry time.Duration, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l := s.limits
+	if id == "" || (l.PerMinute <= 0 && l.Concurrent <= 0) {
+		return func() {}, 0, true
+	}
+	now := s.now()
+	u := s.keys[id]
+	if u == nil {
+		u = &keyUse{tokens: float64(l.PerMinute), at: now}
+		s.keys[id] = u
+	}
+	if l.Concurrent > 0 && u.inFlight >= l.Concurrent {
+		return nil, time.Second, false
+	}
+	if l.PerMinute > 0 {
+		per := float64(l.PerMinute) / 60 // tokens a second
+		u.tokens = min(float64(l.PerMinute), u.tokens+now.Sub(u.at).Seconds()*per)
+		u.at = now
+		if u.tokens < 1 {
+			return nil, time.Duration((1-u.tokens)/per*float64(time.Second)) + time.Second, false
+		}
+		u.tokens--
+	}
+	u.inFlight++
+	return func() {
+		s.mu.Lock()
+		u.inFlight--
+		s.mu.Unlock()
+	}, 0, true
+}
+
+// limited holds a key to the pool's limits.
+func (s *Server) limited(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		done, retry, ok := s.admit(KeyID(r))
+		if !ok {
+			w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())))
+			fail(w, http.StatusTooManyRequests, errors.New("this key is at its limit of calls; try again after Retry-After seconds"))
+			return
+		}
+		defer done()
+		next(w, r)
+	}
 }
 
 type keyIDCtx struct{}
@@ -220,8 +294,8 @@ func (s *Server) box(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) release(w http.ResponseWriter, r *http.Request) {
-	run := runKey(r, r.URL.Query().Get("run"))
-	if err := s.ring.Release(run); err != nil {
+	run := r.URL.Query().Get("run")
+	if err := s.ring.Release(runKey(r, run)); err != nil {
 		fail(w, http.StatusNotFound, err)
 		return
 	}
