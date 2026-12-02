@@ -164,6 +164,23 @@ A box the loop could not destroy stays in the ring, drained, and is tried again 
 
 Without run done the pool counted finished runs, put three live runs on a 2-slot box, and three replies stalled. With run done, reruns sat one a box and the ring was back to 0 runs at the end.
 
+### The grant
+
+A redirected call carries a grant: two base64url parts (no padding) joined by a dot, the JSON below and its Ed25519 signature by the endpoint. The signature is over the first part as sent.
+
+| Field | Is |
+|---|---|
+| `kid` | the API key's id, never the key |
+| `model` | the model the request body names |
+| `run` | the client's run (`X-Memdoor-Run`) |
+| `host` | the box it is for: the instance id |
+| `exp` | Unix seconds; the call must start before |
+| `max_tokens` | cap on output tokens; absent for none |
+
+A box refuses a grant that is not signed by the endpoint, has expired, names another host or names a model it does not serve (package `grant`, `Verify`). The client's API key is not in the redirect, and Go, curl, the OpenAI SDKs and memdoor do not send `Authorization` on to another host. Go does send it to a subdomain of the first host: a box must not be named under the endpoint's own name.
+
+With `--redirect` the pool does not see a call end: `--key-concurrent` and `--pack`'s hold on calls past a box's slots do not apply to redirected calls.
+
 ## Commands
 
 | Command | Does |
@@ -196,6 +213,8 @@ Without run done the pool counted finished runs, put three live runs on a 2-slot
 | `hyperscalr pool serve --auth [--admin 127.0.0.1:18901]` | `/v1/chat/completions` and `/v1/run/done` need `Authorization: Bearer KEY`; another request gets 401 before a box is chosen. The routes that change the ring (`/add`, `/drain`, `/remove`, `/ring`) leave `--addr` and are served on `--admin`: `pool add --pool http://127.0.0.1:18901 ID`. A box never sees the client's key. A run belongs to its key: two keys naming the same run do not share its place. Off unless given |
 | `hyperscalr pool serve --auth --key-rate N --key-concurrent M` | each key may make N chat calls a minute (it may burst to N at once) and have M in flight; a call past either gets 429 with `Retry-After` before a box is chosen. `/v1/run/done` is never limited. 0: no limit |
 | `hyperscalr pool serve --auth --tls-cert FILE --tls-key FILE` | `--addr` serves HTTPS only (TLS 1.2 or later); plain HTTP gets 400. The files are read again when the certificate file changes, so a renewal (certbot, acme.sh) needs no restart. `--admin` stays plain HTTP on localhost. hyperscalr does not get the certificate itself |
+| `hyperscalr pool serve --auth --redirect` | a chat call placed on a box that has a public address (`pool add --public https://host:port ID`) is answered with `307` to `<public>/v1/chat/completions?grant=…`: the client sends the same request to the box and the reply does not pass through the pool. A box with no public address is forwarded to as before. `--grant-ttl 1m` is how long a grant is good to start a call, `--grant-max-tokens N` its cap on output tokens. Off unless given |
+| `hyperscalr grant pubkey` / `verify GRANT HOST MODEL` | the public half of the key grants are signed with (`grant.key` beside `pool.json`, 0600, made at first use), for the box's janis; and a check of one grant |
 | `hyperscalr apikey add NAME` / `ls` / `revoke ID` | the keys `--auth` accepts, in `apikeys.json` beside `pool.json` (mode 0600). `add` prints the key once; the file keeps its SHA-256. A served pool reads a new or revoked key at its next request |
 | `hyperscalr pool ls` | the ring's boxes, their endpoints, runs and slots |
 

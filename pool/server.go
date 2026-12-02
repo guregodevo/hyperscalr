@@ -22,18 +22,19 @@ import (
 //	POST /drain?id=B         no new steps on B; its steps finish there
 //	POST /remove?id=B        forget B once it has no steps
 type Server struct {
-	ring   *Ring
-	mu     sync.Mutex
-	idle   map[string]time.Time // when each box last had no steps
-	now    func() time.Time
-	check  func(string) (string, bool) // the API key check, nil for none
-	limits Limits                      // per key, zero for none
-	keys   map[string]*keyUse          // a key's calls in flight and its rate
-	save   func(Snapshot)              // keeps the ring across a restart, nil for none
-	saved  uint64                      // the ring's version at the last save
-	closed bool                        // the dollar ceiling is reached: no new run
-	pack   bool                        // calls past a box's slots wait here
-	sem    map[string]chan struct{}    // a packed box's calls in flight
+	ring     *Ring
+	mu       sync.Mutex
+	idle     map[string]time.Time // when each box last had no steps
+	now      func() time.Time
+	check    func(string) (string, bool) // the API key check, nil for none
+	redirect func(Call) (string, error)  // the address a call is sent on to, nil to forward
+	limits   Limits                      // per key, zero for none
+	keys     map[string]*keyUse          // a key's calls in flight and its rate
+	save     func(Snapshot)              // keeps the ring across a restart, nil for none
+	saved    uint64                      // the ring's version at the last save
+	closed   bool                        // the dollar ceiling is reached: no new run
+	pack     bool                        // calls past a box's slots wait here
+	sem      map[string]chan struct{}    // a packed box's calls in flight
 }
 
 // Pack fills each box to its slots before the next is used (Ring.Pack) and
@@ -149,6 +150,24 @@ func (s *Server) kept(next http.HandlerFunc) http.HandlerFunc {
 func (s *Server) RequireKey(check func(key string) (id string, ok bool)) {
 	s.mu.Lock()
 	s.check = check
+	s.mu.Unlock()
+}
+
+// Call is one chat call the pool has placed, for a redirect.
+type Call struct {
+	Box   Member
+	Key   string // the API key's id, "" on a pool with no keys
+	Run   string // as the client named it
+	Model string // the request body's "model"
+}
+
+// Redirect makes the pool answer a chat call for a box that has a Public
+// address with 307 to the address to returns, in place of forwarding it:
+// the client sends the same request there and the reply does not pass
+// through the pool. A box with no Public address is forwarded to as before.
+func (s *Server) Redirect(to func(Call) (string, error)) {
+	s.mu.Lock()
+	s.redirect = to
 	s.mu.Unlock()
 }
 

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os/exec"
 	"strconv"
 	"text/tabwriter"
@@ -46,6 +48,9 @@ func poolCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer) 
 		keyConcurrent := fs.Int("key-concurrent", 0, "with --auth: chat calls each key may have in flight; past it 429 (0: no limit)")
 		tlsCert := fs.String("tls-cert", "", "with --auth: the certificate chain file; --addr then serves HTTPS only")
 		tlsKey := fs.String("tls-key", "", "with --auth: the certificate's key file")
+		redirect := fs.Bool("redirect", false, "with --auth: a chat call for a box with a public address (pool add --public) is answered with 307 to that address and a signed grant; the reply does not pass through the pool")
+		grantTTL := fs.Duration("grant-ttl", time.Minute, "with --redirect: how long a grant is good to start a call")
+		grantMax := fs.Int("grant-max-tokens", 0, "with --redirect: cap on a call's output tokens, written in its grant (0: none)")
 		state := fs.Bool("state", false, "keep the boxes and the runs in ring.json and read them back at start; a box gone from vast.ai is dropped")
 		maxSpend := fs.Float64("max-spend", 0, "dollars the pool's boxes may cost in all, from vast.ai's $/h and start time; at it no new run is placed (429) and each box is destroyed when its runs end (0: no ceiling)")
 		pack := fs.Bool("pack", false, "fill a box to its slots (pool add --slots) before using the next; calls past a box's slots wait in the pool")
@@ -69,8 +74,8 @@ func poolCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer) 
 			newVastRenter(c), *every, *act, func(f string, a ...any) { log.Printf(f, a...) })
 		fmt.Fprintf(out, "pool serving on http://%s (scale every %s, act %v, pack %v, max spend $%.2f)\n", *addr, *every, *act, *pack, *maxSpend)
 		if !*auth {
-			if *keyRate != 0 || *keyConcurrent != 0 || *tlsCert != "" || *tlsKey != "" {
-				return errors.New("--key-rate, --key-concurrent, --tls-cert and --tls-key need --auth")
+			if *keyRate != 0 || *keyConcurrent != 0 || *tlsCert != "" || *tlsKey != "" || *redirect {
+				return errors.New("--key-rate, --key-concurrent, --tls-cert, --tls-key and --redirect need --auth")
 			}
 			return (&http.Server{Addr: *addr, Handler: srv.Handler()}).ListenAndServe()
 		}
@@ -86,6 +91,17 @@ func poolCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer) 
 		}
 		srv.RequireKey(keys.check)
 		srv.Limit(pool.Limits{PerMinute: *keyRate, Concurrent: *keyConcurrent})
+		if *redirect {
+			priv, err := grantKey()
+			if err != nil {
+				return err
+			}
+			if *grantTTL < time.Second || *grantMax < 0 {
+				return errors.New("--grant-ttl: at least 1s; --grant-max-tokens: 0 or more")
+			}
+			srv.Redirect(func(c pool.Call) (string, error) { return grantURL(priv, c, time.Now().Add(*grantTTL), *grantMax) })
+			fmt.Fprintf(out, "redirecting to boxes with a public address; grants signed with %s (hyperscalr grant pubkey)\n", enc(priv.Public().(ed25519.PublicKey)))
+		}
 		api := &http.Server{Addr: *addr, Handler: srv.API()}
 		scheme := "http"
 		if *tlsCert != "" {
@@ -111,6 +127,7 @@ func poolCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer) 
 		fs := flag.NewFlagSet("pool add", flag.ContinueOnError)
 		poolURL := fs.String("pool", defaultPool, "the pool's address")
 		remote := fs.Int("port", 8093, "janis's port on the box")
+		public := fs.String("public", "", "the address clients reach this box's janis at (https://host:port), for pool serve --redirect; one id only")
 		slots := fs.Int("slots", 0, "requests the box's janis decodes together (JANIS_PARALLEL), for pool serve --pack (default 1)")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
@@ -129,10 +146,15 @@ func poolCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer) 
 			}
 			ids = append(ids, id)
 		}
+		if *public != "" {
+			if u, err := url.Parse(*public); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || len(ids) != 1 {
+				return errors.New("--public is one box's address, http(s)://host:port, with one id")
+			}
+		}
 		for i, a := range fs.Args() {
 			id := ids[i]
 			tunnel := func() (string, error) { return sshTunnel(ctx, c, id, *remote) }
-			if err := addBox(ctx, *poolURL, a, *slots, tunnel, out); err != nil {
+			if err := addBox(ctx, *poolURL, a, *slots, *public, tunnel, out); err != nil {
 				return err
 			}
 		}
@@ -157,13 +179,13 @@ var healthWithin = 30 * time.Second
 // box to the pool's ring under its instance id.
 // A box already in the ring whose janis answers is left as it is: adding it
 // again is a no-op. One whose endpoint no longer answers gets a new tunnel.
-func addBox(ctx context.Context, poolURL, id string, slots int, tunnel func() (string, error), out io.Writer) error {
+func addBox(ctx context.Context, poolURL, id string, slots int, public string, tunnel func() (string, error), out io.Writer) error {
 	st, err := fetchRing(ctx, poolURL)
 	if err != nil {
 		return err
 	}
 	for _, m := range st.Members {
-		if m.ID == id && m.Slots == slots && waitHealth(ctx, m.Endpoint, 0) == nil {
+		if m.ID == id && m.Slots == slots && m.Public == public && waitHealth(ctx, m.Endpoint, 0) == nil {
 			fmt.Fprintf(out, "instance %s already in the pool: %s\n", id, m.Endpoint)
 			return nil
 		}
@@ -175,7 +197,7 @@ func addBox(ctx context.Context, poolURL, id string, slots int, tunnel func() (s
 	if err := waitHealth(ctx, endpoint, healthWithin); err != nil {
 		return fmt.Errorf("instance %s: janis does not answer at %s: %w (is janis serve running on the box?)", id, endpoint, err)
 	}
-	body, _ := json.Marshal(pool.Member{ID: id, Endpoint: endpoint, ProviderID: "box-" + id, Slots: slots})
+	body, _ := json.Marshal(pool.Member{ID: id, Endpoint: endpoint, ProviderID: "box-" + id, Slots: slots, Public: public})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, poolURL+"/add", bytes.NewReader(body))
 	if err != nil {
 		return err
