@@ -34,7 +34,7 @@ func TestPoolAddPutsTheBoxInTheRingOnceAndAgainIsANoOp(t *testing.T) {
 
 	var out bytes.Buffer
 	for i := 0; i < 2; i++ {
-		if err := addBox(context.Background(), p.URL, "42", tunnel, &out); err != nil {
+		if err := addBox(context.Background(), p.URL, "42", 0, tunnel, &out); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -64,7 +64,7 @@ func TestPoolAddReplacesABoxWhoseEndpointNoLongerAnswers(t *testing.T) {
 	dead.Close()
 	janis := janisStub(t)
 	var out bytes.Buffer
-	if err := addBox(context.Background(), p.URL, "42", func() (string, error) { return janis.URL, nil }, &out); err != nil {
+	if err := addBox(context.Background(), p.URL, "42", 0, func() (string, error) { return janis.URL, nil }, &out); err != nil {
 		t.Fatal(err)
 	}
 	st, _ := fetchRing(context.Background(), p.URL)
@@ -81,8 +81,21 @@ func TestPoolAddRefusesABoxWhoseJanisDoesNotAnswer(t *testing.T) {
 	defer p.Close()
 	dead := janisStub(t)
 	dead.Close()
-	err := addBox(context.Background(), p.URL, "42", func() (string, error) { return dead.URL, nil }, &bytes.Buffer{})
+	err := addBox(context.Background(), p.URL, "42", 0, func() (string, error) { return dead.URL, nil }, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "janis does not answer") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestPoolAddWithAFlagAfterTheIdsAddsNothing(t *testing.T) {
+	ring := pool.New(0, 0)
+	p := httptest.NewServer(pool.NewServer(ring).Handler())
+	defer p.Close()
+	err := poolCmd(context.Background(), nil, []string{"add", "--pool", p.URL, "42", "--slots", "2"}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "flags go before the ids") {
+		t.Fatalf("pool add 42 --slots 2: %v", err)
+	}
+	if len(ring.Members()) != 0 {
+		t.Fatalf("a box was added before the error: %+v", ring.Members())
 	}
 }

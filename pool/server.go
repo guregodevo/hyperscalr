@@ -23,6 +23,30 @@ type Server struct {
 	mu   sync.Mutex
 	idle map[string]time.Time // when each box last had no steps
 	now  func() time.Time
+	pack bool                     // calls past a box's slots wait here
+	sem  map[string]chan struct{} // a packed box's calls in flight
+}
+
+// Pack fills each box to its slots before the next is used (Ring.Pack) and
+// holds the calls past a box's slots until one of its calls ends.
+func (s *Server) Pack() {
+	s.ring.Pack()
+	s.mu.Lock()
+	s.pack, s.sem = true, map[string]chan struct{}{}
+	s.mu.Unlock()
+}
+
+// slots is the semaphore of m's calls in flight. A box added again with
+// another slot count gets a new one; the calls in flight end on the old.
+func (s *Server) slots(m Member) chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.sem[m.ID]
+	if !ok || cap(c) != m.slots() {
+		c = make(chan struct{}, m.slots())
+		s.sem[m.ID] = c
+	}
+	return c
 }
 
 // NewServer serves ring.

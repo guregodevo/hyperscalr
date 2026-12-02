@@ -22,6 +22,17 @@ type Member struct {
 	ProviderID string `json:"provider_id"` // the memdoor provider id that names this box, e.g. gpu2
 	Draining   bool   `json:"draining"`    // no new runs; the runs it has keep it
 	Active     int    `json:"active"`      // runs on it now
+	// Slots is how many requests its janis decodes together
+	// (JANIS_PARALLEL). 0 counts as 1. Only a packed ring reads it.
+	Slots int `json:"slots,omitempty"`
+}
+
+// slots is the runs a box holds before a packed ring uses the next.
+func (m Member) slots() int {
+	if m.Slots < 1 {
+		return 1
+	}
+	return m.Slots
 }
 
 // Assignment is where one run is.
@@ -38,6 +49,7 @@ type Ring struct {
 	mu      sync.Mutex
 	vnodes  int
 	load    float64 // bounded-load factor c: a box takes at most c times the average
+	pack    bool    // fill a box to its slots before using the next
 	members map[string]*Member
 	points  []point           // the live boxes' virtual nodes, sorted by hash
 	sticky  map[string]string // run -> member id
@@ -58,6 +70,46 @@ func New(vnodes int, load float64) *Ring {
 		load = 1.25
 	}
 	return &Ring{vnodes: vnodes, load: load, members: map[string]*Member{}, sticky: map[string]string{}}
+}
+
+// Pack makes the ring fill a box to its slots before it uses the next: a
+// new run goes to the live box with a free slot that holds the most runs,
+// so ten runs on boxes of four slots sit on three boxes and the others
+// drain by the idle policy. With every live box full, the box with the
+// fewest runs past its slots takes it, and its calls wait in the pool.
+func (r *Ring) Pack() {
+	r.mu.Lock()
+	r.pack = true
+	r.mu.Unlock()
+}
+
+// packed is the box a packed ring gives a new run. Called with mu held and
+// at least one live box.
+func (r *Ring) packed() *Member {
+	var pick *Member
+	free := func(m *Member) int { return m.slots() - m.Active }
+	for _, m := range r.members {
+		if m.Draining {
+			continue
+		}
+		switch {
+		case pick == nil:
+			pick = m
+		case (free(m) > 0) != (free(pick) > 0): // a free slot before a full box
+			if free(m) > 0 {
+				pick = m
+			}
+		case free(m) > 0: // both have room: the fullest
+			if m.Active > pick.Active || (m.Active == pick.Active && m.ID < pick.ID) {
+				pick = m
+			}
+		default: // both full: the least past its slots
+			if free(m) > free(pick) || (free(m) == free(pick) && m.ID < pick.ID) {
+				pick = m
+			}
+		}
+	}
+	return pick
 }
 
 // hash places a key or a virtual node on the ring: SHA-256, whose output is
@@ -154,6 +206,12 @@ func (r *Ring) Place(run string) (Member, error) {
 	n := r.live()
 	if n == 0 {
 		return Member{}, ErrEmpty
+	}
+	if r.pack {
+		pick := r.packed()
+		pick.Active++
+		r.sticky[run] = pick.ID
+		return *pick, nil
 	}
 	total := 0
 	for _, m := range r.members {
