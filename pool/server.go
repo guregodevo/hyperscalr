@@ -1,9 +1,11 @@
 package pool
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -23,9 +25,10 @@ type Server struct {
 	mu     sync.Mutex
 	idle   map[string]time.Time // when each box last had no steps
 	now    func() time.Time
-	closed bool                     // the dollar ceiling is reached: no new run
-	pack   bool                     // calls past a box's slots wait here
-	sem    map[string]chan struct{} // a packed box's calls in flight
+	check  func(string) (string, bool) // the API key check, nil for none
+	closed bool                        // the dollar ceiling is reached: no new run
+	pack   bool                        // calls past a box's slots wait here
+	sem    map[string]chan struct{}    // a packed box's calls in flight
 }
 
 // Pack fills each box to its slots before the next is used (Ring.Pack) and
@@ -55,18 +58,95 @@ func NewServer(ring *Ring) *Server {
 	return &Server{ring: ring, idle: map[string]time.Time{}, now: time.Now}
 }
 
-// Handler is the server's routes.
+// Handler is the server's routes on one listener: the API and the
+// management routes together, for a pool on localhost.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/chat/completions", s.Chat)
-	mux.HandleFunc("POST /v1/run/done", s.RunDone)
+	s.apiRoutes(mux)
+	s.adminRoutes(mux)
+	return mux
+}
+
+// API is the routes a client calls: /v1/chat/completions and /v1/run/done.
+// With RequireKey set, each needs a valid key.
+func (s *Server) API() http.Handler {
+	mux := http.NewServeMux()
+	s.apiRoutes(mux)
+	return mux
+}
+
+// Admin is the routes that change the ring. On a public host they are
+// served on another listener, bound to localhost.
+func (s *Server) Admin() http.Handler {
+	mux := http.NewServeMux()
+	s.adminRoutes(mux)
+	return mux
+}
+
+func (s *Server) apiRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /v1/chat/completions", s.keyed(s.Chat))
+	mux.HandleFunc("POST /v1/run/done", s.keyed(s.RunDone))
+}
+
+func (s *Server) adminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /box", s.box)
 	mux.HandleFunc("POST /release", s.release)
 	mux.HandleFunc("GET /ring", s.ringState)
 	mux.HandleFunc("POST /add", s.add)
 	mux.HandleFunc("POST /drain", s.drain)
 	mux.HandleFunc("POST /remove", s.remove)
-	return mux
+}
+
+// RequireKey makes the API routes answer 401 to a request whose
+// `Authorization: Bearer <key>` check does not accept, before a box is
+// chosen. check returns the key's id, which is not the key.
+func (s *Server) RequireKey(check func(key string) (id string, ok bool)) {
+	s.mu.Lock()
+	s.check = check
+	s.mu.Unlock()
+}
+
+type keyIDCtx struct{}
+
+// KeyID is the id of the key a request came with, "" on a pool with no keys.
+func KeyID(r *http.Request) string {
+	id, _ := r.Context().Value(keyIDCtx{}).(string)
+	return id
+}
+
+// keyed lets a request through when no key is required or its key is
+// valid. A run is then the key's own: two keys that name the same run do
+// not share a box's placement or end each other's run.
+func (s *Server) keyed(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		check := s.check
+		s.mu.Unlock()
+		if check == nil {
+			next(w, r)
+			return
+		}
+		key, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		id, valid := "", false
+		if ok && key != "" {
+			id, valid = check(key)
+		}
+		if !valid {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			fail(w, http.StatusUnauthorized, errors.New("a valid API key is needed: Authorization: Bearer KEY"))
+			return
+		}
+		next(w, r.WithContext(context.WithValue(r.Context(), keyIDCtx{}, id)))
+	}
+}
+
+// runKey is the ring's name for a request's run: the run alone on a pool
+// with no keys, as before; the key's id and the run on a keyed pool.
+func runKey(r *http.Request, run string) string {
+	if id := KeyID(r); id != "" && run != "" {
+		return id + "/" + run
+	}
+	return run
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -97,7 +177,7 @@ func (s *Server) box(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) release(w http.ResponseWriter, r *http.Request) {
-	run := r.URL.Query().Get("run")
+	run := runKey(r, r.URL.Query().Get("run"))
 	if err := s.ring.Release(run); err != nil {
 		fail(w, http.StatusNotFound, err)
 		return

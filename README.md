@@ -193,6 +193,8 @@ Without run done the pool counted finished runs, put three live runs on a 2-slot
 | `hyperscalr pool serve --act --idle 15m` / `--max-spend X` | destroys a box with no run for that long; closes the pool at X dollars (The pool, above) |
 | `hyperscalr pool serve --pack` | fills a box to its slots before using the next (above); off unless given |
 | `hyperscalr pool add ID... --slots S` | the box's janis decodes S requests together (`JANIS_PARALLEL`, `up --slots`); read by `--pack` |
+| `hyperscalr pool serve --auth [--admin 127.0.0.1:18901]` | `/v1/chat/completions` and `/v1/run/done` need `Authorization: Bearer KEY`; another request gets 401 before a box is chosen. The routes that change the ring (`/add`, `/drain`, `/remove`, `/ring`) leave `--addr` and are served on `--admin`: `pool add --pool http://127.0.0.1:18901 ID`. A box never sees the client's key. A run belongs to its key: two keys naming the same run do not share its place. Off unless given |
+| `hyperscalr apikey add NAME` / `ls` / `revoke ID` | the keys `--auth` accepts, in `apikeys.json` beside `pool.json` (mode 0600). `add` prints the key once; the file keeps its SHA-256. A served pool reads a new or revoked key at its next request |
 | `hyperscalr pool ls` | the ring's boxes, their endpoints, runs and slots |
 
 ## Filters

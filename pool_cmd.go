@@ -39,6 +39,8 @@ func poolCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer) 
 		idle := fs.Duration("idle", 15*time.Minute, "drain a box idle this long")
 		every := fs.Duration("every", 30*time.Second, "how often the scale policy runs")
 		act := fs.Bool("act", false, "destroy a box idle for --idle, above --min; without it the loop only logs (it does not rent: pool up does)")
+		auth := fs.Bool("auth", false, "a request needs an API key (hyperscalr apikey add); the routes that change the ring move to --admin")
+		admin := fs.String("admin", "127.0.0.1:18901", "with --auth: address of the routes that change the ring (pool add, pool ls --pool http://ADDR)")
 		maxSpend := fs.Float64("max-spend", 0, "dollars the pool's boxes may cost in all, from vast.ai's $/h and start time; at it no new run is placed (429) and each box is destroyed when its runs end (0: no ceiling)")
 		pack := fs.Bool("pack", false, "fill a box to its slots (pool add --slots) before using the next; calls past a box's slots wait in the pool")
 		if err := fs.Parse(args[1:]); err != nil {
@@ -55,7 +57,19 @@ func poolCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer) 
 		go pool.Loop(context.WithoutCancel(ctx), srv, pool.Policy{Min: *min, Max: *max, IdleFor: *idle, MaxSpend: *maxSpend},
 			newVastRenter(c), *every, *act, func(f string, a ...any) { log.Printf(f, a...) })
 		fmt.Fprintf(out, "pool serving on http://%s (scale every %s, act %v, pack %v, max spend $%.2f)\n", *addr, *every, *act, *pack, *maxSpend)
-		return (&http.Server{Addr: *addr, Handler: srv.Handler()}).ListenAndServe()
+		if !*auth {
+			return (&http.Server{Addr: *addr, Handler: srv.Handler()}).ListenAndServe()
+		}
+		keys, err := openKeyring()
+		if err != nil {
+			return err
+		}
+		srv.RequireKey(keys.check)
+		fmt.Fprintf(out, "API keys required on http://%s; pool add and pool ls: --pool http://%s\n", *addr, *admin)
+		failed := make(chan error, 2)
+		go func() { failed <- (&http.Server{Addr: *admin, Handler: srv.Admin()}).ListenAndServe() }()
+		go func() { failed <- (&http.Server{Addr: *addr, Handler: srv.API()}).ListenAndServe() }()
+		return <-failed
 	case "add":
 		fs := flag.NewFlagSet("pool add", flag.ContinueOnError)
 		poolURL := fs.String("pool", defaultPool, "the pool's address")
