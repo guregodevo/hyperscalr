@@ -19,12 +19,13 @@ import (
 //	POST /drain?id=B         no new steps on B; its steps finish there
 //	POST /remove?id=B        forget B once it has no steps
 type Server struct {
-	ring *Ring
-	mu   sync.Mutex
-	idle map[string]time.Time // when each box last had no steps
-	now  func() time.Time
-	pack bool                     // calls past a box's slots wait here
-	sem  map[string]chan struct{} // a packed box's calls in flight
+	ring   *Ring
+	mu     sync.Mutex
+	idle   map[string]time.Time // when each box last had no steps
+	now    func() time.Time
+	closed bool                     // the dollar ceiling is reached: no new run
+	pack   bool                     // calls past a box's slots wait here
+	sem    map[string]chan struct{} // a packed box's calls in flight
 }
 
 // Pack fills each box to its slots before the next is used (Ring.Pack) and
@@ -86,7 +87,7 @@ func (s *Server) box(w http.ResponseWriter, r *http.Request) {
 	}
 	m, err := s.ring.Place(run)
 	if err != nil {
-		fail(w, http.StatusServiceUnavailable, err)
+		s.placeFailed(w, err)
 		return
 	}
 	s.mu.Lock()
@@ -106,7 +107,7 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) ringState(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"members": s.ring.Members(), "runs": s.ring.Runs()})
+	writeJSON(w, http.StatusOK, map[string]any{"members": s.ring.Members(), "runs": s.ring.Runs(), "closed": s.Closed()})
 }
 
 func (s *Server) add(w http.ResponseWriter, r *http.Request) {
@@ -141,6 +142,42 @@ func (s *Server) remove(w http.ResponseWriter, r *http.Request) {
 	delete(s.idle, id)
 	s.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]string{"removed": id})
+}
+
+// Close ends the placing of new runs: the pool's dollar ceiling is reached.
+// A run placed before keeps its box until it is done.
+func (s *Server) Close() {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+}
+
+// Closed is whether the pool takes no new run.
+func (s *Server) Closed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed
+}
+
+// ErrCeiling is the answer to a new run on a closed pool.
+var ErrCeiling = errors.New("pool: the dollar ceiling is reached, no new run is placed")
+
+// placeFailed answers a run that got no box: 429 when the pool is closed
+// at its ceiling, 503 when it has no live box.
+func (s *Server) placeFailed(w http.ResponseWriter, err error) {
+	if s.Closed() {
+		fail(w, http.StatusTooManyRequests, ErrCeiling)
+		return
+	}
+	fail(w, http.StatusServiceUnavailable, err)
+}
+
+// forget drops what the server keeps about a box that is gone.
+func (s *Server) forget(id string) {
+	s.mu.Lock()
+	delete(s.idle, id)
+	delete(s.sem, id)
+	s.mu.Unlock()
 }
 
 // markIdle records when each box last had no runs, for the scale policy.

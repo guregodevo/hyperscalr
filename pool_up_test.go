@@ -208,3 +208,20 @@ func TestPoolDownKeepsABoxItCouldNotDestroy(t *testing.T) {
 		t.Fatalf("destroyed %v", a.destroys)
 	}
 }
+
+func TestPoolUpAtTheCeilingRentsNothing(t *testing.T) {
+	a := newAccount(t)
+	u := poolUp{
+		count: 1, slots: 1, model: "M", addr: "x", out: &a.out,
+		alive: func(context.Context) (map[int64]bool, error) { return a.alive, nil },
+		serve: func(context.Context, string) (int, error) { return 1, nil },
+		spent: func() (float64, float64) { return 2.5, 2 },
+		rent: func(context.Context, int, func(int64), func(int64, error)) error {
+			t.Fatal("a box was rented at the ceiling")
+			return nil
+		},
+	}
+	if err := u.run(context.Background()); err == nil || !strings.Contains(a.out.String(), "$2.50 spent of --max-spend $2.00") {
+		t.Fatalf("pool up at the ceiling: %v\n%s", err, a.out.String())
+	}
+}

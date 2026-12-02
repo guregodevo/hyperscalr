@@ -7,6 +7,8 @@ import "time"
 type Policy struct {
 	Min, Max int
 	IdleFor  time.Duration
+	// MaxSpend, above 0, is the dollars the pool's boxes may cost in all.
+	MaxSpend float64
 }
 
 // Action is what the pool should do now.

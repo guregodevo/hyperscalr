@@ -21,7 +21,7 @@ func (s *Server) Chat(w http.ResponseWriter, r *http.Request) {
 	}
 	m, err := s.ring.Place(run)
 	if err != nil {
-		fail(w, http.StatusServiceUnavailable, err)
+		s.placeFailed(w, err)
 		return
 	}
 	s.mu.Lock()

@@ -142,7 +142,15 @@ vast.ai's FLOPS figure is FP32 without tensor cores, so a card marked `compute` 
 | State | in memory: a restarted pool starts empty |
 | Packed (`pool serve --pack`) | a new run goes to the live box with a free slot that holds the most runs; a box's slots are what `pool add --slots S` gave it (1 without). With every box full, the box the least past its slots takes the run. The pool sends a box S calls at a time and holds the others until one ends |
 
-The scale loop (`pool serve --min --max --idle`) logs what it would rent or drain. `--act` is refused: renting and destroying from the loop are not wired.
+The scale loop runs every `--every` (30 s). Each of these is off unless given.
+
+| Flag | Does |
+|---|---|
+| `pool serve --act --idle D --min N` | a box with no run for D is drained, forgotten and destroyed on vast.ai, while more than N boxes are live. Without `--act` the loop logs what it would do. The loop does not rent: `pool up` does |
+| `pool serve --max-spend X` | the pool's boxes may cost X dollars in all: for each box in the ring or rented by `pool up`, vast.ai's $/h times the hours since it started, plus the last figure of each box destroyed since. At X the pool closes: a new run gets 429, a run placed before keeps its box, and each box is destroyed when its runs have ended, with or without `--act` |
+| `pool up --idle D` / `--max-spend X` / `--pack` | start the pool with `--act --min 0 --idle D`, `--max-spend X`, `--pack`. They are read when `pool up` starts the pool, not when one is serving already. At the ceiling `pool up` rents nothing |
+
+A box the loop could not destroy stays in the ring, drained, and is tried again at the next tick. The figures are kept in `spend.json` beside `pool.json`, so a restarted pool does not count from $0; `pool down` removes it.
 
 ### One run, 2026-11-28
 
@@ -181,6 +189,7 @@ Without run done the pool counted finished runs, put three live runs on a 2-slot
 | `hyperscalr pool down` | destroys every box `pool up` rented and stops the pool |
 | `hyperscalr pool serve [--addr 127.0.0.1:18900]` | the ring memdoor sends its requests to (`AI_GATEWAY_BASE_URL=http://127.0.0.1:18900/v1`, `AI_GATEWAY_API=chat`); each run (`X-Memdoor-Run`) stays on one box, placed by consistent hashing |
 | `hyperscalr pool add ID...` | opens an ssh tunnel to each box's janis (`--port 8093`), checks `/health`, adds it to the ring; a box already in the ring whose janis answers is left as it is |
+| `hyperscalr pool serve --act --idle 15m` / `--max-spend X` | destroys a box with no run for that long; closes the pool at X dollars (The pool, above) |
 | `hyperscalr pool serve --pack` | fills a box to its slots before using the next (above); off unless given |
 | `hyperscalr pool add ID... --slots S` | the box's janis decodes S requests together (`JANIS_PARALLEL`, `up --slots`); read by `--pack` |
 | `hyperscalr pool ls` | the ring's boxes, their endpoints, runs and slots |

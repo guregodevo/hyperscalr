@@ -105,3 +105,23 @@ func TestReplaceAfterRefusesAnOffer(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 }
+
+func TestASpareThatIsGoneIsSkipped(t *testing.T) {
+	f := &fakeBoxes{stuck: map[int64]bool{100: true}}
+	var out strings.Builder
+	r := f.replacer([]vast.Offer{{ID: 7, MachineID: 70}, {ID: 8, MachineID: 80}}, &out)
+	rent := r.rent
+	r.rent = func(oid int64) (int64, error) {
+		if oid == 7 {
+			return 0, errors.New("no_such_ask")
+		}
+		return rent(oid)
+	}
+	id, err := r.run(100)
+	if err != nil || id == 0 || len(f.rented) != 1 || f.rented[0] != 8 {
+		t.Fatalf("id %d, err %v, rented offers %v; want offer 8 after 7 was gone", id, err, f.rented)
+	}
+	if !strings.Contains(out.String(), "offer 7 was not rented") {
+		t.Fatalf("said: %q", out.String())
+	}
+}
