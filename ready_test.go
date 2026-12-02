@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -75,5 +76,28 @@ func TestTheProbeIsReadPastTheBanner(t *testing.T) {
 		if got := parseProbe(in); got != want {
 			t.Errorf("parseProbe(%q) = %+v, want %+v", in, got, want)
 		}
+	}
+}
+
+func TestABoxWhoseSSHNeverAnswersIsNotStarted(t *testing.T) {
+	down := func(context.Context) setup { return setup{"waiting for ssh:", "exit status 255"} }
+	err := waitReady(context.Background(), sshWithin(down, time.Millisecond), 2*time.Millisecond, &strings.Builder{})
+	if !errors.Is(err, errNotStarted) {
+		t.Fatalf("ssh never answered: %v, want errNotStarted", err)
+	}
+	// One answer, then ssh drops for a while (a reboot of sshd in the setup): still waited on.
+	n := 0
+	flaky := func(context.Context) setup {
+		n++
+		switch {
+		case n == 1:
+			return setup{"setup running:", "apt"}
+		case n < 5:
+			return setup{"waiting for ssh:", "exit status 255"}
+		}
+		return setup{"ready", ""}
+	}
+	if err := waitReady(context.Background(), sshWithin(flaky, time.Nanosecond), time.Millisecond, &strings.Builder{}); err != nil {
+		t.Fatal(err)
 	}
 }

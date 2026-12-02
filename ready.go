@@ -45,6 +45,8 @@ func waitReady(ctx context.Context, probe func(context.Context) setup, every tim
 			return nil
 		case "failed":
 			return fmt.Errorf("the setup failed; the end of %s:\n%s", setupLog, s.detail)
+		case sshDown:
+			return fmt.Errorf("%w: %s", errNotStarted, s.detail)
 		}
 		if s != last {
 			fmt.Fprintf(out, "  %s %s\n", s.state, s.detail)
@@ -94,12 +96,36 @@ func parseProbe(s string) setup {
 	return setup{state, detail}
 }
 
+// sshDown is the state of a box that runs and whose ssh never answered.
+const sshDown = "ssh down"
+
+// sshWithin wraps probe: a box whose ssh has not answered once for limit
+// is sshDown. A host whose image cannot install sshd says "running" for as
+// long as it is rented (63662965, 2026-12-02: 24 minutes).
+func sshWithin(probe func(context.Context) setup, limit time.Duration) func(context.Context) setup {
+	start, answered := time.Now(), false
+	return func(ctx context.Context) setup {
+		s := probe(ctx)
+		if s.state != "waiting for ssh:" {
+			answered = true
+		} else if !answered && time.Since(start) > limit {
+			return setup{sshDown, fmt.Sprintf("it runs and its ssh has not answered for %s (%s)", limit, s.detail)}
+		}
+		return s
+	}
+}
+
 // waitSetup waits up to timeout for instance id's setup, past the run's
-// own deadline.
-func waitSetup(ctx context.Context, c *vast.Client, id int64, timeout time.Duration, out io.Writer) error {
+// own deadline. With sshLimit above 0, a box whose ssh never answers within
+// it is errNotStarted.
+func waitSetup(ctx context.Context, c *vast.Client, id int64, timeout, sshLimit time.Duration, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
-	return waitReady(ctx, probeBox(c, id), 15*time.Second, out)
+	probe := probeBox(c, id)
+	if sshLimit > 0 {
+		probe = sshWithin(probe, sshLimit)
+	}
+	return waitReady(ctx, probe, 15*time.Second, out)
 }
 
 // waitCmd is `hyperscalr wait ID [--timeout D]`: an instance rented or started
@@ -117,5 +143,5 @@ func waitCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer) 
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
-	return waitSetup(ctx, c, id, *timeout, out)
+	return waitSetup(ctx, c, id, *timeout, 0, out)
 }

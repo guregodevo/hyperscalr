@@ -39,6 +39,9 @@ const usage = `hyperscalr rents GPU machines on vast.ai.
   hyperscalr start ID                             start a kept one again
   hyperscalr rm ID                                destroy one and its disk
   hyperscalr credit                               the account's balance
+  hyperscalr pool up --count N --model M [--slots S] [filters]
+                                                  rent N boxes that serve M, serve the pool, add them, print memdoor's variables
+  hyperscalr pool down                            destroy every box pool up rented and stop the pool
   hyperscalr pool serve [--addr HOST:PORT]        the ring memdoor's requests go through, one box per run
   hyperscalr pool add ID... [--port 8093]         tunnel to each box's janis and add it (again: a no-op)
   hyperscalr pool ls                              the ring's boxes and runs
@@ -205,34 +208,51 @@ func printOffers(out io.Writer, os []vast.Offer, bid bool) {
 	w.Flush()
 }
 
+// upOpts is what `up` rents and how it waits.
+type upOpts struct {
+	f                          filters
+	spec                       vast.Spec
+	offerID                    int64
+	onstart, with              string
+	want                       pins
+	wait, ready                bool
+	readyTimeout, replaceAfter time.Duration
+	count                      int
+	// rented, when set, is told each instance as it is rented, before any wait.
+	rented func(id int64)
+	// each, when set, is told how each instance's wait ended (id 0: it was
+	// destroyed and no other host was left), and a failed one no longer
+	// ends the command: the others are still waited on.
+	each func(id int64, err error)
+}
+
 func up(ctx context.Context, c *vast.Client, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("up", flag.ContinueOnError)
-	var f filters
-	f.register(fs)
-	var spec vast.Spec
-	var offerID int64
-	var onstart, with string
-	var want pins
-	var wait, ready bool
-	var readyTimeout time.Duration
-	var count int
-	fs.StringVar(&spec.Image, "image", "", "the Docker image, pinned to a tag (required)")
-	fs.Float64Var(&spec.DiskGB, "disk", 0, "the instance's disk, GB (required)")
-	fs.StringVar(&spec.Label, "label", "", "a name for the instance (default: a minted hyperscalr-… label)")
-	fs.StringVar(&onstart, "onstart", "", "a script file run when the instance starts")
-	fs.Float64Var(&spec.BidPrice, "bid-price", 0, "with --bid, the $/h to bid (default: the offer's minimum)")
-	fs.Int64Var(&offerID, "offer", 0, "rent this offer instead of the cheapest match")
-	fs.IntVar(&count, "count", 1, "rent this many of the cheapest matching offers, one instance each")
-	fs.BoolVar(&wait, "wait", true, "wait until the instance runs and print how to ssh in")
-	fs.StringVar(&with, "with", "", "install these at start: "+strings.Join(recipes, ",")+" (implies --ready)")
-	want.register(fs)
-	fs.BoolVar(&ready, "ready", false, "then wait until the setup writes "+readyFile)
-	fs.DurationVar(&readyTimeout, "ready-timeout", time.Hour, "how long --ready waits for the setup")
-	var replaceAfter time.Duration
-	fs.DurationVar(&replaceAfter, "replace-after", 0, "destroy an instance not running after this long and rent the next cheapest match on another host, up to "+fmt.Sprint(replaceTries)+" times (0: wait on the first)")
+	var o upOpts
+	o.f.register(fs)
+	fs.StringVar(&o.spec.Image, "image", "", "the Docker image, pinned to a tag (required)")
+	fs.Float64Var(&o.spec.DiskGB, "disk", 0, "the instance's disk, GB (required)")
+	fs.StringVar(&o.spec.Label, "label", "", "a name for the instance (default: a minted hyperscalr-… label)")
+	fs.StringVar(&o.onstart, "onstart", "", "a script file run when the instance starts")
+	fs.Float64Var(&o.spec.BidPrice, "bid-price", 0, "with --bid, the $/h to bid (default: the offer's minimum)")
+	fs.Int64Var(&o.offerID, "offer", 0, "rent this offer instead of the cheapest match")
+	fs.IntVar(&o.count, "count", 1, "rent this many of the cheapest matching offers, one instance each")
+	fs.BoolVar(&o.wait, "wait", true, "wait until the instance runs and print how to ssh in")
+	fs.StringVar(&o.with, "with", "", "install these at start: "+strings.Join(recipes, ",")+" (implies --ready)")
+	o.want.register(fs)
+	fs.BoolVar(&o.ready, "ready", false, "then wait until the setup writes "+readyFile)
+	fs.DurationVar(&o.readyTimeout, "ready-timeout", time.Hour, "how long --ready waits for the setup")
+	fs.DurationVar(&o.replaceAfter, "replace-after", 0, "destroy an instance not running after this long and rent the next cheapest match on another host, up to "+fmt.Sprint(replaceTries)+" times (0: wait on the first)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	return rentBoxes(ctx, c, o, out)
+}
+
+// rentBoxes rents o.count instances and waits for them as o says.
+func rentBoxes(ctx context.Context, c *vast.Client, o upOpts, out io.Writer) error {
+	f, spec, offerID, onstart, with, want := o.f, o.spec, o.offerID, o.onstart, o.with, o.want
+	wait, ready, readyTimeout, replaceAfter, count := o.wait, o.ready, o.readyTimeout, o.replaceAfter, o.count
 	if onstart != "" && with != "" {
 		return errors.New("--onstart or --with, not both")
 	}
@@ -311,6 +331,9 @@ func up(ctx context.Context, c *vast.Client, args []string, out io.Writer) error
 		id, label, err := c.Create(ctx, oid, spec)
 		if err == nil {
 			fmt.Fprintf(out, "instance %d (%s) rented from offer %d\n", id, label, oid)
+			if o.rented != nil {
+				o.rented(id)
+			}
 		}
 		return id, err
 	}
@@ -325,9 +348,16 @@ func up(ctx context.Context, c *vast.Client, args []string, out io.Writer) error
 	if !wait {
 		return nil
 	}
+	done := func(id int64, err error) error {
+		if o.each == nil {
+			return err
+		}
+		o.each(id, err)
+		return nil
+	}
 	if replaceAfter == 0 {
 		for _, id := range ids {
-			if err := waitInstance(ctx, c, id, ready, readyTimeout, 0, out); err != nil {
+			if err := done(id, waitInstance(ctx, c, id, ready, readyTimeout, 0, out)); err != nil {
 				return err
 			}
 		}
@@ -349,7 +379,7 @@ func up(ctx context.Context, c *vast.Client, args []string, out io.Writer) error
 		r.bad(o)
 	}
 	for _, id := range ids {
-		if _, err := r.run(id); err != nil {
+		if err := done(r.run(id)); err != nil {
 			return err
 		}
 	}
@@ -421,8 +451,8 @@ func (r *replacer) next() (vast.Offer, bool) {
 }
 
 // waitInstance waits until the instance runs, then for its setup when
-// ready. With notRunningLimit above 0, an instance not running after it is
-// errNotStarted.
+// ready. With notRunningLimit above 0, an instance not running after it, or
+// running with an ssh that has not answered for as long, is errNotStarted.
 func waitInstance(ctx context.Context, c *vast.Client, id int64, ready bool, readyTimeout, notRunningLimit time.Duration, out io.Writer) error {
 	start := time.Now()
 	for {
@@ -435,7 +465,7 @@ func waitInstance(ctx context.Context, c *vast.Client, id int64, ready bool, rea
 			if !ready {
 				return nil
 			}
-			return waitSetup(ctx, c, id, readyTimeout, out)
+			return waitSetup(ctx, c, id, readyTimeout, notRunningLimit, out)
 		}
 		fmt.Fprintf(out, "  %s %s\n", in.ActualStatus, strings.TrimSpace(in.StatusMsg))
 		if notRunningLimit > 0 && time.Since(start) > notRunningLimit {

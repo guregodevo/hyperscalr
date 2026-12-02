@@ -114,5 +114,5 @@ func deploy(ctx context.Context, c *vast.Client, args []string, out io.Writer) e
 	if t == 0 {
 		t = defaultSetupTimeout
 	}
-	return waitSetup(ctx, c, id, t, out)
+	return waitSetup(ctx, c, id, t, 0, out)
 }

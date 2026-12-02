@@ -5,11 +5,12 @@ Rents GPU boxes on [vast.ai](https://vast.ai), installs [janis](https://github.c
 | | |
 |---|---|
 | One command for N boxes | `up --count N` rents the N cheapest offers that match the filters and waits until each has janis, the model and memdoor installed |
+| One command to start, one to end | `pool up --count N --model M` rents the boxes, serves the pool and adds them; `pool down` destroys them |
 | One endpoint | `pool serve` takes `/v1/chat/completions` and forwards each request to a box's janis, streaming |
 | A run stays on one box | the run (`X-Memdoor-Run`) is placed by consistent hashing with bounded load; its later requests go to the same box, where its prompt cache is |
 | Freed at the end | memdoor posts `/v1/run/done` when a run ends; the run's place on its box is released |
 | No build for a release | `--janis-ref latest` (the latest janis release) or `--janis-ref vX.Y.Z`, when that janis release carries `janis-linux-amd64-cuda.tar.gz`, downloads the release's CUDA build with its `install.sh` (sha256 checked) and installs neither Go nor the toolkit's build. A branch, a commit or an older release is built on the box as before. Either way janis needs a CPU with AVX2: on a Pentium Gold G5420 it stops with SIGILL as ggml loads. |
-| Idempotent | `pool add` of a box in the ring whose janis answers is a no-op; `up --with` and `deploy` of the same versions change nothing |
+| Idempotent | `pool up` again changes nothing; `pool add` of a box in the ring whose janis answers is a no-op; `up --with` and `deploy` of the same versions change nothing |
 
 ## Getting started
 
@@ -18,6 +19,43 @@ go install github.com/guregodevo/hyperscalr@latest
 export VAST_API_KEY=...                         # or: vastai set api-key ...
 hyperscalr key add                              # your ~/.ssh public key, once per account
 ```
+
+1. Rent the boxes and serve them. The command returns when the boxes that are ready are in the pool, and prints the line for step 2.
+
+   ```bash
+   hyperscalr pool up --count 10 --model Inkling-2-Mini-4bit --slots 2 \
+     --gpu "A40,RTX 6000Ada" --min-gpu-ram 45 --max-price 1.2
+   ```
+
+2. Point memdoor at the pool as a company AI gateway, then run as usual.
+
+   ```bash
+   export AI_GATEWAY_BASE_URL=http://127.0.0.1:18900/v1 AI_GATEWAY_API=chat AI_GATEWAY_TOKEN=unused MEMDOOR_MODEL=Inkling-2-Mini-4bit
+   memdoor gateway &
+   memdoor workflow run <workflow>                # one run: one box
+   ```
+
+3. Destroy the boxes and stop the pool.
+
+   ```bash
+   hyperscalr pool down
+   ```
+
+| `pool up` | |
+|---|---|
+| Rents | `--count` boxes, the cheapest on-demand offers that match the filters; each starts janis with `--slots` requests decoded together |
+| Serves | starts `pool serve` on `--addr` in a process of its own (output in `pool.log`), unless a pool answers there |
+| Adds | each box whose setup is done, through an ssh tunnel to its janis |
+| Again | changes nothing when `--count` boxes serve; rents the difference when fewer do; waits on a box still installing |
+| A box whose setup fails | is named with the end of its log, stays rented until `pool down` or `hyperscalr rm ID`, and the others serve |
+| Another model, slot count or address | refused while the pool has boxes: `pool down` first |
+| State | `pool.json` in `hyperscalr/` under the user's config folder: the pool's address and pid, the model, the ids of the boxes it rented. Written at each rental, before the wait |
+
+`pool down` destroys the boxes in that file that still exist and stops the pool `pool up` started. Boxes added with `pool add` are not its own and are left.
+
+### Step by step
+
+`pool up` is these commands:
 
 1. Rent the boxes. The command returns when every box is ready and prints their ids.
 
@@ -123,7 +161,7 @@ Without run done the pool counted finished runs, put three live runs on a 2-slot
 |---|---|
 | `hyperscalr offers [filters]` | the cheapest matching offers; needs no key |
 | `hyperscalr up --image IMG --disk GB [filters]` | rents the cheapest match, waits until it runs, prints the ssh command |
-| `hyperscalr up … --replace-after 15m` | destroys an instance not running after that long and rents the next cheapest match on another host, up to 3 times; without it `up` waits on the first |
+| `hyperscalr up … --replace-after 15m` | destroys an instance not running after that long, or running with an ssh that has not answered for that long, and rents the next cheapest match on another host, up to 3 times; without it `up` waits on the first |
 | `hyperscalr up … --count N` | rents the N cheapest matching offers in one command, one instance each, and waits for each |
 | `hyperscalr up … --with janis,memdoor` | also installs them, and returns when they are ready (below) |
 | `hyperscalr up … --with janis --slots S` | the box also starts janis with S requests decoded together, on port 8093, and is ready only once janis answers `/health` on the GPU; without `--slots` janis is installed and not started |
@@ -138,6 +176,8 @@ Without run done the pool counted finished runs, put three live runs on a 2-slot
 | `hyperscalr stop ID --keep` / `hyperscalr start ID` | stop it and keep its disk (billed), or start a kept one again; when the host's GPUs are rented out, vast.ai queues the start, hyperscalr says so, and `hyperscalr stop --keep ID` cancels it |
 | `hyperscalr rm ID` | destroy it and its disk |
 | `hyperscalr credit` | the account's balance |
+| `hyperscalr pool up --count N --model M [--slots S] [filters]` | rents the boxes missing from N, starts the pool, adds the boxes, prints memdoor's variables; `--janis-ref`, `--model-rev`, `--replace-after`, `--ready-timeout`, `--addr` as for `up` and `pool serve` |
+| `hyperscalr pool down` | destroys every box `pool up` rented and stops the pool |
 | `hyperscalr pool serve [--addr 127.0.0.1:18900]` | the ring memdoor sends its requests to (`AI_GATEWAY_BASE_URL=http://127.0.0.1:18900/v1`, `AI_GATEWAY_API=chat`); each run (`X-Memdoor-Run`) stays on one box, placed by consistent hashing |
 | `hyperscalr pool add ID...` | opens an ssh tunnel to each box's janis (`--port 8093`), checks `/health`, adds it to the ring; a box already in the ring whose janis answers is left as it is |
 | `hyperscalr pool ls` | the ring's boxes, their endpoints and runs |
