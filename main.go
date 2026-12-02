@@ -48,6 +48,7 @@ const usage = `hyperscalr rents GPU machines on vast.ai.
   hyperscalr key add [PUBKEY_FILE]                add an SSH public key to the account
   hyperscalr apikey add NAME | ls | revoke ID     the API keys pool serve --auth accepts
   hyperscalr grant pubkey | verify GRANT HOST MODEL   the key janis checks grants with; check one grant
+  hyperscalr usage [key HOST]                     tokens per API key, as the boxes reported them; a box's usage key
 
 filters: --gpu "H100 SXM,H100 PCIE"  --gpus 1  --min-gpu-ram GB  --max-price $/h
          --min-disk GB  --min-down Mb/s  --min-cuda 12.8  --unverified
@@ -132,6 +133,8 @@ func run(args []string, out io.Writer) error {
 		return apikeyCmd(rest, out)
 	case "grant":
 		return grantCmd(rest, out)
+	case "usage":
+		return usageCmd(rest, out)
 	}
 	return fmt.Errorf("unknown command %q (hyperscalr help)", cmd)
 }

@@ -99,6 +99,11 @@ func poolCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer) 
 			if *grantTTL < time.Second || *grantMax < 0 {
 				return errors.New("--grant-ttl: at least 1s; --grant-max-tokens: 0 or more")
 			}
+			ledger, err := openLedger()
+			if err != nil {
+				return err
+			}
+			srv.TakeUsage(ledger)
 			srv.Redirect(func(c pool.Call) (string, error) { return grantURL(priv, c, time.Now().Add(*grantTTL), *grantMax) })
 			fmt.Fprintf(out, "redirecting to boxes with a public address; grants signed with %s (hyperscalr grant pubkey)\n", enc(priv.Public().(ed25519.PublicKey)))
 		}

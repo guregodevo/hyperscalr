@@ -27,6 +27,7 @@ type Server struct {
 	idle     map[string]time.Time // when each box last had no steps
 	now      func() time.Time
 	check    func(string) (string, bool) // the API key check, nil for none
+	usage    http.Handler                // the boxes' usage reports, nil for none
 	redirect func(Call) (string, error)  // the address a call is sent on to, nil to forward
 	limits   Limits                      // per key, zero for none
 	keys     map[string]*keyUse          // a key's calls in flight and its rate
@@ -92,6 +93,11 @@ func (s *Server) Admin() http.Handler {
 func (s *Server) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/chat/completions", s.keyed(s.limited(s.Chat)))
 	mux.HandleFunc("POST /v1/run/done", s.keyed(s.kept(s.RunDone)))
+	if s.usage != nil {
+		// A box posts here, not a client: no API key, the handler checks
+		// the box's signature.
+		mux.Handle("POST /v1/usage", s.usage)
+	}
 }
 
 func (s *Server) adminRoutes(mux *http.ServeMux) {
@@ -168,6 +174,14 @@ type Call struct {
 func (s *Server) Redirect(to func(Call) (string, error)) {
 	s.mu.Lock()
 	s.redirect = to
+	s.mu.Unlock()
+}
+
+// TakeUsage serves POST /v1/usage on the API routes with h: where a box's
+// janis says what each redirected call cost. Set before Handler or API.
+func (s *Server) TakeUsage(h http.Handler) {
+	s.mu.Lock()
+	s.usage = h
 	s.mu.Unlock()
 }
 
