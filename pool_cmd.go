@@ -20,13 +20,17 @@ import (
 	"github.com/guregodevo/hyperscalr/vast"
 )
 
-// poolCmd is `hyperscalr pool serve|ls|add|drain|remove`: the ring memdoor asks
+// poolCmd is `hyperscalr pool up|down|serve|ls|add|drain|remove`: the ring memdoor asks
 // for a box per run, and its scale loop. The ring is in memory for now.
 func poolCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("hyperscalr pool serve|ls|add|drain|remove")
+		return fmt.Errorf("hyperscalr pool up|down|serve|ls|add|drain|remove")
 	}
 	switch args[0] {
+	case "up":
+		return poolUpCmd(ctx, c, args[1:], out)
+	case "down":
+		return poolDownCmd(ctx, c, args[1:], out)
 	case "serve":
 		fs := flag.NewFlagSet("pool serve", flag.ContinueOnError)
 		addr := fs.String("addr", "127.0.0.1:18900", "address to serve the ring on")
