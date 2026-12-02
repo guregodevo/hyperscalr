@@ -175,6 +175,7 @@ Without run done the pool counted finished runs, put three live runs on a 2-slot
 | `hyperscalr up … --with janis,memdoor` | also installs them, and returns when they are ready (below) |
 | `hyperscalr up … --with janis --slots S` | the box also starts janis with S requests decoded together, on port 8093, and is ready only once janis answers `/health` on the GPU; without `--slots` janis is installed and not started |
 | `hyperscalr up … --onstart SCRIPT --ready` | runs your own script at start and waits until it writes `/root/hyperscalr-ready`; a script that writes `/root/hyperscalr-failed` ends the wait with the end of `/root/hyperscalr-setup.log` |
+| `hyperscalr up … --slots S --guard 30m` | a box that starts janis destroys itself after that long with no model call (the GPU under 5% in every 5 s sample), whatever the pool and your host do; 30m unless given, `--guard 0` turns it off. `pool up` takes it too. The log is `/root/hyperscalr-guard.log` |
 | `hyperscalr deploy ID --with janis,memdoor` | installs them on a running instance, or upgrades what has another version |
 | `hyperscalr recipe janis,memdoor` | prints the setup script `--with` runs |
 | `hyperscalr wait ID [--timeout 1h]` | the same wait for an instance already rented or started again |

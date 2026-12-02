@@ -28,7 +28,14 @@ type pins struct {
 	// requests decoded together, on janisPort. 0: janis is installed and
 	// not started, as before.
 	Slots int
+	// Guard, with Slots, is how long the box lives with no model call
+	// before it destroys itself. 0: no guard.
+	Guard time.Duration
 }
+
+// defaultGuard is the guard of a box that starts janis, unless --guard says
+// otherwise.
+const defaultGuard = 30 * time.Minute
 
 // janisPort is where a box's janis listens when the setup starts it: the
 // port pool add tunnels to.
@@ -145,6 +152,9 @@ func (p pins) args(with string) string {
 	}
 	if p.Slots > 0 {
 		s += fmt.Sprintf(" --slots %d", p.Slots)
+		if p.Guard != defaultGuard {
+			s += " --guard " + p.Guard.String()
+		}
 	}
 	return s
 }

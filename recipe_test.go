@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 var pinned = pins{JanisRef: "main", JanisCommit: "f72dc37da3879c7860784ac8abf2b6de1c794508", Model: "Qwen3.8-27B-4bit", ModelRev: "b935172e4bb5dcd0543774a34748fb92422e3027", Memdoor: "v1.840.0"}
@@ -178,7 +179,7 @@ func TestAJanisReleaseWithTheCUDABuildIsDownloaded(t *testing.T) {
 // janis is installed and not started, as before.
 func TestSlotsHasTheBoxStartJanis(t *testing.T) {
 	p := pinned
-	p.Slots = 4
+	p.Slots, p.Guard = 4, defaultGuard
 	s, err := setupScript([]string{"janis"}, p)
 	if err != nil {
 		t.Fatal(err)
@@ -186,6 +187,8 @@ func TestSlotsHasTheBoxStartJanis(t *testing.T) {
 	for _, want := range []string{
 		"export JANIS_SLOTS=4\n",
 		"export JANIS_PORT=8093\n",
+		"export JANIS_GUARD_MIN=30\n",
+		`/usr/local/bin/hyperscalr-guard "$JANIS_GUARD_MIN"`,
 		"JANIS_PARALLEL=$JANIS_SLOTS",
 		`--port "$JANIS_PORT" --model "$MODEL"`,
 	} {
@@ -216,5 +219,38 @@ func TestSlotsHasTheBoxStartJanis(t *testing.T) {
 	}
 	if _, err := setupScript([]string{"memdoor"}, pins{Memdoor: "v1.840.0", Slots: 2}); err == nil {
 		t.Error("--slots without janis in --with: want an error")
+	}
+}
+
+func TestTheGuardIsOnlyOnABoxThatStartsJanisAndCanBeTurnedOff(t *testing.T) {
+	for _, c := range []struct {
+		slots int
+		guard time.Duration
+		want  string
+	}{
+		{2, defaultGuard, "export JANIS_GUARD_MIN=30\n"},
+		{2, 90 * time.Second, "export JANIS_GUARD_MIN=1\n"},
+		{2, 0, "export JANIS_GUARD_MIN=0\n"},
+		{0, defaultGuard, ""},
+	} {
+		p := pinned
+		p.Slots, p.Guard = c.slots, c.guard
+		s, err := setupScript([]string{"janis"}, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.want == "" && strings.Contains(s, "export JANIS_GUARD_MIN") {
+			t.Errorf("no --slots: the script sets a guard")
+		} else if !strings.Contains(s, c.want) {
+			t.Errorf("slots %d guard %s: no %q", c.slots, c.guard, c.want)
+		}
+	}
+	p := pinned
+	p.Slots, p.Guard = 2, 10*time.Second
+	if _, err := setupScript([]string{"janis"}, p); err == nil {
+		t.Error("--guard 10s was taken: the guard counts minutes")
+	}
+	if got := (pins{JanisCommit: "c", Model: "M", ModelRev: "r", Slots: 2, Guard: 0}).args("janis"); !strings.Contains(got, "--guard 0s") {
+		t.Errorf("the same versions again: %q, want --guard 0s", got)
 	}
 }

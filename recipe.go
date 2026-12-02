@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 //go:embed recipes/*.sh
@@ -36,6 +37,9 @@ func setupScript(with []string, p pins) (string, error) {
 	if p.Slots < 0 {
 		return "", fmt.Errorf("--slots %d: 0 or more", p.Slots)
 	}
+	if p.Guard < 0 || (p.Guard > 0 && p.Guard < time.Minute) {
+		return "", fmt.Errorf("--guard %s: 0 or at least 1m", p.Guard)
+	}
 	if p.Slots > 0 && !slices.Contains(with, "janis") {
 		return "", fmt.Errorf("--slots starts janis: it needs janis in --with")
 	}
@@ -46,7 +50,8 @@ func setupScript(with []string, p pins) (string, error) {
 			vars = append(vars, [2]string{"JANIS_RELEASE", p.JanisRelease})
 		}
 		if p.Slots > 0 {
-			vars = append(vars, [2]string{"JANIS_SLOTS", fmt.Sprint(p.Slots)}, [2]string{"JANIS_PORT", fmt.Sprint(janisPort)})
+			vars = append(vars, [2]string{"JANIS_SLOTS", fmt.Sprint(p.Slots)}, [2]string{"JANIS_PORT", fmt.Sprint(janisPort)},
+				[2]string{"JANIS_GUARD_MIN", fmt.Sprint(int(p.Guard.Minutes()))})
 		}
 	}
 	if slices.Contains(with, "memdoor") {
