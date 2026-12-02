@@ -39,6 +39,7 @@ func Loop(ctx context.Context, s *Server, p Policy, r Renter, interval time.Dura
 }
 
 func tick(ctx context.Context, s *Server, p Policy, r Renter, act bool, logf func(string, ...any)) {
+	defer s.keep()
 	s.markIdle()
 	members := s.ring.Members()
 	if b, ok := r.(Biller); ok && p.MaxSpend > 0 && !s.Closed() {

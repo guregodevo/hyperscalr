@@ -27,6 +27,7 @@ func (s *Server) Chat(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	delete(s.idle, m.ID)
 	s.mu.Unlock()
+	s.keep() // a new run is on disk before its first token, not after its last
 	if s.pack {
 		// A call past the box's slots waits here, not in janis: janis
 		// queued a third run on a 2-slot box behind keep-alives for 5 min

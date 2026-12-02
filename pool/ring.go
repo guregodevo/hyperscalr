@@ -53,6 +53,41 @@ type Ring struct {
 	members map[string]*Member
 	points  []point           // the live boxes' virtual nodes, sorted by hash
 	sticky  map[string]string // run -> member id
+	version uint64            // counts the changes, for a server that saves them
+}
+
+// Snapshot is a ring's boxes and runs, to keep across a restart.
+type Snapshot struct {
+	Members []Member     `json:"members"`
+	Runs    []Assignment `json:"runs"`
+	Closed  bool         `json:"closed,omitempty"`
+}
+
+// Version changes whenever a box or a run does.
+func (r *Ring) Version() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.version
+}
+
+// Restore puts a snapshot's boxes and runs in an empty ring. A run whose
+// box is not among them is dropped: its next call is placed again.
+func (r *Ring) Restore(s Snapshot) error {
+	for _, m := range s.Members {
+		m.Active = 0
+		if err := r.Add(m); err != nil {
+			return err
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, a := range s.Runs {
+		if m, ok := r.members[a.Member]; ok {
+			r.sticky[a.Run] = a.Member
+			m.Active++
+		}
+	}
+	return nil
 }
 
 type point struct {
@@ -132,6 +167,7 @@ func (r *Ring) Add(m Member) error {
 	}
 	mc := m
 	r.members[m.ID] = &mc
+	r.version++
 	r.rebuild()
 	return nil
 }
@@ -146,6 +182,7 @@ func (r *Ring) Drain(id string) error {
 		return fmt.Errorf("pool: no box %s", id)
 	}
 	m.Draining = true
+	r.version++
 	r.rebuild()
 	return nil
 }
@@ -162,6 +199,7 @@ func (r *Ring) Remove(id string) error {
 		return fmt.Errorf("pool: box %s has %d runs", id, m.Active)
 	}
 	delete(r.members, id)
+	r.version++
 	r.rebuild()
 	return nil
 }
@@ -202,6 +240,7 @@ func (r *Ring) Place(run string) (Member, error) {
 			return *m, nil
 		}
 		delete(r.sticky, run) // its box was removed: place it again
+		r.version++
 	}
 	n := r.live()
 	if n == 0 {
@@ -211,6 +250,7 @@ func (r *Ring) Place(run string) (Member, error) {
 		pick := r.packed()
 		pick.Active++
 		r.sticky[run] = pick.ID
+		r.version++
 		return *pick, nil
 	}
 	total := 0
@@ -241,6 +281,7 @@ func (r *Ring) Place(run string) (Member, error) {
 	}
 	pick.Active++
 	r.sticky[run] = pick.ID
+	r.version++
 	return *pick, nil
 }
 
@@ -253,6 +294,7 @@ func (r *Ring) Release(run string) error {
 		return fmt.Errorf("pool: no run %s", run)
 	}
 	delete(r.sticky, run)
+	r.version++
 	if m, ok := r.members[id]; ok && m.Active > 0 {
 		m.Active--
 	}
