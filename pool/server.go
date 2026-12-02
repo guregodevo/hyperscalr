@@ -26,6 +26,8 @@ type Server struct {
 	idle   map[string]time.Time // when each box last had no steps
 	now    func() time.Time
 	check  func(string) (string, bool) // the API key check, nil for none
+	save   func(Snapshot)              // keeps the ring across a restart, nil for none
+	saved  uint64                      // the ring's version at the last save
 	closed bool                        // the dollar ceiling is reached: no new run
 	pack   bool                        // calls past a box's slots wait here
 	sem    map[string]chan struct{}    // a packed box's calls in flight
@@ -85,16 +87,57 @@ func (s *Server) Admin() http.Handler {
 
 func (s *Server) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/chat/completions", s.keyed(s.Chat))
-	mux.HandleFunc("POST /v1/run/done", s.keyed(s.RunDone))
+	mux.HandleFunc("POST /v1/run/done", s.keyed(s.kept(s.RunDone)))
 }
 
 func (s *Server) adminRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /box", s.box)
-	mux.HandleFunc("POST /release", s.release)
+	mux.HandleFunc("GET /box", s.kept(s.box))
+	mux.HandleFunc("POST /release", s.kept(s.release))
 	mux.HandleFunc("GET /ring", s.ringState)
-	mux.HandleFunc("POST /add", s.add)
-	mux.HandleFunc("POST /drain", s.drain)
-	mux.HandleFunc("POST /remove", s.remove)
+	mux.HandleFunc("POST /add", s.kept(s.add))
+	mux.HandleFunc("POST /drain", s.kept(s.drain))
+	mux.HandleFunc("POST /remove", s.kept(s.remove))
+}
+
+// Keep calls save with the ring's boxes and runs after a request or a tick
+// of the loop changed them, so a restarted pool can Restore them.
+func (s *Server) Keep(save func(Snapshot)) {
+	s.mu.Lock()
+	s.save, s.saved = save, s.ring.Version()
+	s.mu.Unlock()
+}
+
+// Restore puts a kept snapshot back: the boxes, the runs and their boxes,
+// and whether the pool was closed at its ceiling.
+func (s *Server) Restore(snap Snapshot) error {
+	if snap.Closed {
+		s.Close()
+	}
+	return s.ring.Restore(snap)
+}
+
+// keep saves the ring when it changed since the last save.
+func (s *Server) keep() {
+	s.mu.Lock()
+	save, v := s.save, s.ring.Version()
+	changed := save != nil && v != s.saved
+	closed := s.closed
+	if changed {
+		s.saved = v
+	}
+	s.mu.Unlock()
+	if changed {
+		save(Snapshot{Members: s.ring.Members(), Runs: s.ring.Runs(), Closed: closed})
+	}
+}
+
+// kept wraps a handler: what it changed in the ring is saved before the
+// next request is read.
+func (s *Server) kept(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		defer s.keep()
+		next(w, r)
+	}
 }
 
 // RequireKey makes the API routes answer 401 to a request whose

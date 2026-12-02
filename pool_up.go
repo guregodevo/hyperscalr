@@ -354,6 +354,9 @@ func (d poolDown) run(ctx context.Context) error {
 	if sp, err := spendPath(); err == nil {
 		os.Remove(sp) // the ceiling counts one pool: the next starts at $0
 	}
+	if rp, err := ringPath(); err == nil {
+		os.Remove(rp) // its boxes are destroyed: nothing to read back
+	}
 	return os.Remove(p)
 }
 

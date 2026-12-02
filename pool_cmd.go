@@ -41,6 +41,7 @@ func poolCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer) 
 		act := fs.Bool("act", false, "destroy a box idle for --idle, above --min; without it the loop only logs (it does not rent: pool up does)")
 		auth := fs.Bool("auth", false, "a request needs an API key (hyperscalr apikey add); the routes that change the ring move to --admin")
 		admin := fs.String("admin", "127.0.0.1:18901", "with --auth: address of the routes that change the ring (pool add, pool ls --pool http://ADDR)")
+		state := fs.Bool("state", false, "keep the boxes and the runs in ring.json and read them back at start; a box gone from vast.ai is dropped")
 		maxSpend := fs.Float64("max-spend", 0, "dollars the pool's boxes may cost in all, from vast.ai's $/h and start time; at it no new run is placed (429) and each box is destroyed when its runs end (0: no ceiling)")
 		pack := fs.Bool("pack", false, "fill a box to its slots (pool add --slots) before using the next; calls past a box's slots wait in the pool")
 		if err := fs.Parse(args[1:]); err != nil {
@@ -52,6 +53,11 @@ func poolCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer) 
 		srv := pool.NewServer(pool.New(0, 0))
 		if *pack {
 			srv.Pack()
+		}
+		if *state {
+			if err := keepRing(ctx, srv, func(ctx context.Context) (map[int64]bool, error) { return instanceIDs(ctx, c) }, out); err != nil {
+				return err
+			}
 		}
 		// The loop outlives the command's own limit: it runs as long as the pool.
 		go pool.Loop(context.WithoutCancel(ctx), srv, pool.Policy{Min: *min, Max: *max, IdleFor: *idle, MaxSpend: *maxSpend},

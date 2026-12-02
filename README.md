@@ -139,7 +139,7 @@ vast.ai's FLOPS figure is FP32 without tensor cores, so a card marked `compute` 
 | Sticky | a placed run keeps its box while the box is in the ring, drained or not |
 | Release | `POST /v1/run/done?run=<key>`; memdoor sends it at the end of a workflow run or a turn |
 | Members | `POST /add`, `/drain`, `/remove`; `GET /ring`. `pool add` and `pool ls` use them |
-| State | in memory: a restarted pool starts empty |
+| State | in memory: a restarted pool starts empty. With `pool serve --state` the boxes, the runs and their boxes are written to `ring.json` (beside `pool.json`) at each change and read back at start: a run in flight keeps its box. A box that is a vast.ai instance and no longer exists is dropped and its runs are placed again; when vast.ai does not answer, every box is kept. `pool down` removes the file |
 | Packed (`pool serve --pack`) | a new run goes to the live box with a free slot that holds the most runs; a box's slots are what `pool add --slots S` gave it (1 without). With every box full, the box the least past its slots takes the run. The pool sends a box S calls at a time and holds the others until one ends |
 
 The scale loop runs every `--every` (30 s). Each of these is off unless given.
