@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -41,6 +42,10 @@ func poolCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer) 
 		act := fs.Bool("act", false, "destroy a box idle for --idle, above --min; without it the loop only logs (it does not rent: pool up does)")
 		auth := fs.Bool("auth", false, "a request needs an API key (hyperscalr apikey add); the routes that change the ring move to --admin")
 		admin := fs.String("admin", "127.0.0.1:18901", "with --auth: address of the routes that change the ring (pool add, pool ls --pool http://ADDR)")
+		keyRate := fs.Int("key-rate", 0, "with --auth: chat calls a minute each key may make; past it 429 with Retry-After (0: no limit)")
+		keyConcurrent := fs.Int("key-concurrent", 0, "with --auth: chat calls each key may have in flight; past it 429 (0: no limit)")
+		tlsCert := fs.String("tls-cert", "", "with --auth: the certificate chain file; --addr then serves HTTPS only")
+		tlsKey := fs.String("tls-key", "", "with --auth: the certificate's key file")
 		state := fs.Bool("state", false, "keep the boxes and the runs in ring.json and read them back at start; a box gone from vast.ai is dropped")
 		maxSpend := fs.Float64("max-spend", 0, "dollars the pool's boxes may cost in all, from vast.ai's $/h and start time; at it no new run is placed (429) and each box is destroyed when its runs end (0: no ceiling)")
 		pack := fs.Bool("pack", false, "fill a box to its slots (pool add --slots) before using the next; calls past a box's slots wait in the pool")
@@ -64,17 +69,43 @@ func poolCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer) 
 			newVastRenter(c), *every, *act, func(f string, a ...any) { log.Printf(f, a...) })
 		fmt.Fprintf(out, "pool serving on http://%s (scale every %s, act %v, pack %v, max spend $%.2f)\n", *addr, *every, *act, *pack, *maxSpend)
 		if !*auth {
+			if *keyRate != 0 || *keyConcurrent != 0 || *tlsCert != "" || *tlsKey != "" {
+				return errors.New("--key-rate, --key-concurrent, --tls-cert and --tls-key need --auth")
+			}
 			return (&http.Server{Addr: *addr, Handler: srv.Handler()}).ListenAndServe()
+		}
+		if *keyRate < 0 || *keyConcurrent < 0 {
+			return errors.New("--key-rate and --key-concurrent: 0 or more")
+		}
+		if (*tlsCert == "") != (*tlsKey == "") {
+			return errors.New("--tls-cert and --tls-key go together")
 		}
 		keys, err := openKeyring()
 		if err != nil {
 			return err
 		}
 		srv.RequireKey(keys.check)
-		fmt.Fprintf(out, "API keys required on http://%s; pool add and pool ls: --pool http://%s\n", *addr, *admin)
+		srv.Limit(pool.Limits{PerMinute: *keyRate, Concurrent: *keyConcurrent})
+		api := &http.Server{Addr: *addr, Handler: srv.API()}
+		scheme := "http"
+		if *tlsCert != "" {
+			certs := &certFiles{cert: *tlsCert, key: *tlsKey}
+			if _, err := certs.get(nil); err != nil {
+				return err
+			}
+			api.TLSConfig = &tls.Config{GetCertificate: certs.get, MinVersion: tls.VersionTLS12}
+			scheme = "https"
+		}
+		fmt.Fprintf(out, "API keys required on %s://%s; pool add and pool ls: --pool http://%s\n", scheme, *addr, *admin)
 		failed := make(chan error, 2)
 		go func() { failed <- (&http.Server{Addr: *admin, Handler: srv.Admin()}).ListenAndServe() }()
-		go func() { failed <- (&http.Server{Addr: *addr, Handler: srv.API()}).ListenAndServe() }()
+		go func() {
+			if api.TLSConfig != nil {
+				failed <- api.ListenAndServeTLS("", "")
+				return
+			}
+			failed <- api.ListenAndServe()
+		}()
 		return <-failed
 	case "add":
 		fs := flag.NewFlagSet("pool add", flag.ContinueOnError)
