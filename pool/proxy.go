@@ -19,7 +19,7 @@ func (s *Server) Chat(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, errors.New(HeaderRun+" is needed"))
 		return
 	}
-	m, err := s.ring.Place(run)
+	m, err := s.ring.Place(runKey(r, run))
 	if err != nil {
 		s.placeFailed(w, err)
 		return
@@ -49,6 +49,10 @@ func (s *Server) Chat(w http.ResponseWriter, r *http.Request) {
 			pr.SetURL(target)
 			pr.Out.URL.Path = "/v1/chat/completions"
 			pr.Out.Host = target.Host
+			// The client's key is the endpoint's business: a box never sees it.
+			if KeyID(pr.In) != "" {
+				pr.Out.Header.Del("Authorization")
+			}
 		},
 		FlushInterval: -1, // a streamed reply goes out as it comes
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {

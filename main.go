@@ -46,6 +46,7 @@ const usage = `hyperscalr rents GPU machines on vast.ai.
   hyperscalr pool add ID... [--port 8093]         tunnel to each box's janis and add it (again: a no-op)
   hyperscalr pool ls                              the ring's boxes and runs
   hyperscalr key add [PUBKEY_FILE]                add an SSH public key to the account
+  hyperscalr apikey add NAME | ls | revoke ID     the API keys pool serve --auth accepts
 
 filters: --gpu "H100 SXM,H100 PCIE"  --gpus 1  --min-gpu-ram GB  --max-price $/h
          --min-disk GB  --min-down Mb/s  --min-cuda 12.8  --unverified
@@ -126,6 +127,8 @@ func run(args []string, out io.Writer) error {
 		return nil
 	case "key":
 		return key(ctx, c, rest, out)
+	case "apikey":
+		return apikeyCmd(rest, out)
 	}
 	return fmt.Errorf("unknown command %q (hyperscalr help)", cmd)
 }
