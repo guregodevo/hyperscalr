@@ -39,7 +39,7 @@ const usage = `hyperscalr rents GPU machines on vast.ai.
   hyperscalr start ID                             start a kept one again
   hyperscalr rm ID                                destroy one and its disk
   hyperscalr credit                               the account's balance
-  hyperscalr pool up --count N --model M [--slots S] [filters]
+  hyperscalr pool up --count N --model M [--slots S] [--idle 15m] [--max-spend $] [filters]
                                                   rent N boxes that serve M, serve the pool, add them, print memdoor's variables
   hyperscalr pool down                            destroy every box pool up rented and stop the pool
   hyperscalr pool serve [--addr HOST:PORT]        the ring memdoor's requests go through, one box per run
@@ -425,12 +425,18 @@ func (r *replacer) run(id int64) (int64, error) {
 			return id, fmt.Errorf("%w; it is still rented: %v (hyperscalr rm %d)", err, derr, id)
 		}
 		fmt.Fprintf(r.out, "instance %d destroyed: %v\n", id, err)
-		next, ok := r.next()
-		if !ok {
-			return 0, fmt.Errorf("%w, and no other host to try", err)
-		}
-		if id, err = r.rent(next.ID); err != nil {
-			return 0, err
+		// A spare may have been rented by someone else since the offers
+		// were listed: the next one is tried.
+		for {
+			next, ok := r.next()
+			if !ok {
+				return 0, fmt.Errorf("%w, and no other host to try", err)
+			}
+			var rerr error
+			if id, rerr = r.rent(next.ID); rerr == nil {
+				break
+			}
+			fmt.Fprintf(r.out, "offer %d was not rented: %v\n", next.ID, rerr)
 		}
 	}
 }

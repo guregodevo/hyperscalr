@@ -87,6 +87,9 @@ type poolUp struct {
 	// serve starts the pool at addr unless one answers there; pid is the
 	// process it started, 0 when one was serving already.
 	serve func(ctx context.Context, addr string) (pid int, err error)
+	// spent, when set, is the dollars the pool's boxes have cost and the
+	// ceiling: at it nothing is rented.
+	spent func() (cost, ceiling float64)
 	// rent rents n boxes that start janis: rented at each rental, each when
 	// a box's setup is done or has failed.
 	rent func(ctx context.Context, n int, rented func(int64), each func(int64, error)) error
@@ -148,7 +151,14 @@ func (u poolUp) run(ctx context.Context) error {
 		join(id, u.wait(ctx, id))
 	}
 	var rentErr error
-	if missing := u.count - serving; missing > 0 {
+	atCeiling := false
+	if u.spent != nil && u.count > serving {
+		if cost, ceiling := u.spent(); ceiling > 0 && cost >= ceiling {
+			atCeiling = true
+			out = append(out, fmt.Sprintf("$%.2f spent of --max-spend $%.2f: no box is rented (`hyperscalr pool down` ends this pool and its count)", cost, ceiling))
+		}
+	}
+	if missing := u.count - serving; missing > 0 && !atCeiling {
 		rentErr = u.rent(ctx, missing, func(id int64) {
 			st.Boxes = append(st.Boxes, id)
 			if err := st.save(); err != nil {
@@ -180,6 +190,9 @@ func poolUpCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer
 	o.want.register(flags)
 	count := flags.Int("count", 1, "boxes the pool has when this returns")
 	addr := flags.String("addr", strings.TrimPrefix(defaultPool, "http://"), "address the pool serves on")
+	idle := flags.Duration("idle", 0, "destroy a box that had no run for this long (0: never)")
+	pack := flags.Bool("pack", false, "the pool fills a box to its slots before using the next (pool serve --pack)")
+	maxSpend := flags.Float64("max-spend", 0, "dollars the pool's boxes may cost in all; at it no new run is placed and each box is destroyed when its runs end (0: no ceiling)")
 	flags.DurationVar(&o.readyTimeout, "ready-timeout", time.Hour, "how long to wait for a box's setup")
 	flags.DurationVar(&o.replaceAfter, "replace-after", 0, "destroy a box not running after this long and rent the next cheapest match on another host, up to "+fmt.Sprint(replaceTries)+" times (0: wait on the first)")
 	if err := flags.Parse(args); err != nil {
@@ -202,7 +215,26 @@ func poolUpCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer
 	u := poolUp{
 		count: *count, slots: o.want.Slots, model: o.want.Model, addr: *addr, out: out,
 		alive: func(ctx context.Context) (map[int64]bool, error) { return instanceIDs(ctx, c) },
-		serve: func(ctx context.Context, addr string) (int, error) { return startPool(ctx, addr, out) },
+		serve: func(ctx context.Context, addr string) (int, error) {
+			var args []string
+			if *pack {
+				args = append(args, "--pack")
+			}
+			if *idle > 0 {
+				args = append(args, "--act", "--min", "0", "--idle", idle.String())
+			}
+			if *maxSpend > 0 {
+				args = append(args, "--max-spend", fmt.Sprint(*maxSpend))
+			}
+			return startPool(ctx, addr, args, out)
+		},
+		spent: func() (float64, float64) {
+			cost := 0.0
+			for _, c := range newVastRenter(c).cost {
+				cost += c
+			}
+			return cost, *maxSpend
+		},
 		rent: func(ctx context.Context, n int, rented func(int64), each func(int64, error)) error {
 			r := o
 			r.count, r.rented, r.each = n, rented, each
@@ -222,7 +254,7 @@ func poolUpCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer
 // startPool starts `hyperscalr pool serve` on addr in a process of its own,
 // unless a pool answers there. The process outlives this command; its
 // output goes to pool.log beside the state.
-func startPool(ctx context.Context, addr string, out io.Writer) (int, error) {
+func startPool(ctx context.Context, addr string, args []string, out io.Writer) (int, error) {
 	if _, err := fetchRing(ctx, "http://"+addr); err == nil {
 		fmt.Fprintf(out, "pool already serving on http://%s\n", addr)
 		return 0, nil
@@ -244,7 +276,7 @@ func startPool(ctx context.Context, addr string, out io.Writer) (int, error) {
 		return 0, err
 	}
 	defer logFile.Close()
-	cmd := exec.Command(exe, "pool", "serve", "--addr", addr)
+	cmd := exec.Command(exe, append([]string{"pool", "serve", "--addr", addr}, args...)...)
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	detach(cmd)
 	if err := cmd.Start(); err != nil {
@@ -318,6 +350,9 @@ func (d poolDown) run(ctx context.Context) error {
 	p, err := poolStatePath()
 	if err != nil {
 		return err
+	}
+	if sp, err := spendPath(); err == nil {
+		os.Remove(sp) // the ceiling counts one pool: the next starts at $0
 	}
 	return os.Remove(p)
 }

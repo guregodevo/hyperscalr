@@ -38,21 +38,23 @@ func poolCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer) 
 		max := fs.Int("max", 4, "most boxes")
 		idle := fs.Duration("idle", 15*time.Minute, "drain a box idle this long")
 		every := fs.Duration("every", 30*time.Second, "how often the scale policy runs")
-		act := fs.Bool("act", false, "rent and destroy boxes; without it the loop only logs")
+		act := fs.Bool("act", false, "destroy a box idle for --idle, above --min; without it the loop only logs (it does not rent: pool up does)")
+		maxSpend := fs.Float64("max-spend", 0, "dollars the pool's boxes may cost in all, from vast.ai's $/h and start time; at it no new run is placed (429) and each box is destroyed when its runs end (0: no ceiling)")
 		pack := fs.Bool("pack", false, "fill a box to its slots (pool add --slots) before using the next; calls past a box's slots wait in the pool")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
-		if *act {
-			return fmt.Errorf("pool serve --act: renting and destroying are not wired yet; run without it")
+		if *maxSpend < 0 {
+			return errors.New("--max-spend is dollars, above 0")
 		}
 		srv := pool.NewServer(pool.New(0, 0))
 		if *pack {
 			srv.Pack()
 		}
-		go pool.Loop(ctx, srv, pool.Policy{Min: *min, Max: *max, IdleFor: *idle}, nil, *every, *act,
-			func(f string, a ...any) { log.Printf(f, a...) })
-		fmt.Fprintf(out, "pool serving on http://%s (scale every %s, act %v, pack %v)\n", *addr, *every, *act, *pack)
+		// The loop outlives the command's own limit: it runs as long as the pool.
+		go pool.Loop(context.WithoutCancel(ctx), srv, pool.Policy{Min: *min, Max: *max, IdleFor: *idle, MaxSpend: *maxSpend},
+			newVastRenter(c), *every, *act, func(f string, a ...any) { log.Printf(f, a...) })
+		fmt.Fprintf(out, "pool serving on http://%s (scale every %s, act %v, pack %v, max spend $%.2f)\n", *addr, *every, *act, *pack, *maxSpend)
 		return (&http.Server{Addr: *addr, Handler: srv.Handler()}).ListenAndServe()
 	case "add":
 		fs := flag.NewFlagSet("pool add", flag.ContinueOnError)
