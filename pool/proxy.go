@@ -1,6 +1,7 @@
 package pool
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httputil"
@@ -9,6 +10,10 @@ import (
 
 // The header memdoor sends with each model call: the run.
 const HeaderRun = "X-Memdoor-Run"
+
+// maxRedirectBody is the most of a chat request the pool reads before it
+// redirects: a long conversation with images fits.
+const maxRedirectBody = 64 << 20
 
 // Chat forwards an OpenAI-style chat request to the box the ring gives its
 // run, and streams the reply back. Memdoor talks only to hyperscalr: it names
@@ -28,6 +33,29 @@ func (s *Server) Chat(w http.ResponseWriter, r *http.Request) {
 	delete(s.idle, m.ID)
 	s.mu.Unlock()
 	s.keep() // a new run is on disk before its first token, not after its last
+	s.mu.Lock()
+	redirect := s.redirect
+	s.mu.Unlock()
+	if redirect != nil && m.Public != "" {
+		// The body is read for its model only; the client sends it again
+		// to the box. 307 keeps the method and the body.
+		var body struct {
+			Model string `json:"model"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRedirectBody)).Decode(&body); err != nil || body.Model == "" {
+			fail(w, http.StatusBadRequest, errors.New("the request body needs a JSON object with a model"))
+			return
+		}
+		to, err := redirect(Call{Box: m, Key: KeyID(r), Run: run, Model: body.Model})
+		if err != nil {
+			fail(w, http.StatusInternalServerError, err)
+			return
+		}
+		w.Header().Set("Location", to)
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusTemporaryRedirect)
+		return
+	}
 	if s.pack {
 		// A call past the box's slots waits here, not in janis: janis
 		// queued a third run on a 2-slot box behind keep-alives for 5 min

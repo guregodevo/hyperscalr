@@ -25,6 +25,10 @@ type Member struct {
 	// Slots is how many requests its janis decodes together
 	// (JANIS_PARALLEL). 0 counts as 1. Only a packed ring reads it.
 	Slots int `json:"slots,omitempty"`
+	// Public is the address a client reaches the box's janis at
+	// (https://host:port), for a pool that redirects. "" on a box reached
+	// only through the pool.
+	Public string `json:"public,omitempty"`
 }
 
 // slots is the runs a box holds before a packed ring uses the next.
