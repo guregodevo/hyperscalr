@@ -190,6 +190,8 @@ func TestSlotsHasTheBoxStartJanis(t *testing.T) {
 		"export JANIS_GUARD_MIN=30\n",
 		`/usr/local/bin/hyperscalr-guard "$JANIS_GUARD_MIN"`,
 		"JANIS_PARALLEL=$JANIS_SLOTS",
+		"bind=127.0.0.1\n",
+		`--host "$bind" --port "$JANIS_PORT"`,
 		`--port "$JANIS_PORT" --model "$MODEL"`,
 	} {
 		if !strings.Contains(s, want) {
