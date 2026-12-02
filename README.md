@@ -102,6 +102,7 @@ vast.ai's FLOPS figure is FP32 without tensor cores, so a card marked `compute` 
 | Release | `POST /v1/run/done?run=<key>`; memdoor sends it at the end of a workflow run or a turn |
 | Members | `POST /add`, `/drain`, `/remove`; `GET /ring`. `pool add` and `pool ls` use them |
 | State | in memory: a restarted pool starts empty |
+| Packed (`pool serve --pack`) | a new run goes to the live box with a free slot that holds the most runs; a box's slots are what `pool add --slots S` gave it (1 without). With every box full, the box the least past its slots takes the run. The pool sends a box S calls at a time and holds the others until one ends |
 
 The scale loop (`pool serve --min --max --idle`) logs what it would rent or drain. `--act` is refused: renting and destroying from the loop are not wired.
 
@@ -140,7 +141,9 @@ Without run done the pool counted finished runs, put three live runs on a 2-slot
 | `hyperscalr credit` | the account's balance |
 | `hyperscalr pool serve [--addr 127.0.0.1:18900]` | the ring memdoor sends its requests to (`AI_GATEWAY_BASE_URL=http://127.0.0.1:18900/v1`, `AI_GATEWAY_API=chat`); each run (`X-Memdoor-Run`) stays on one box, placed by consistent hashing |
 | `hyperscalr pool add ID...` | opens an ssh tunnel to each box's janis (`--port 8093`), checks `/health`, adds it to the ring; a box already in the ring whose janis answers is left as it is |
-| `hyperscalr pool ls` | the ring's boxes, their endpoints and runs |
+| `hyperscalr pool serve --pack` | fills a box to its slots before using the next (above); off unless given |
+| `hyperscalr pool add ID... --slots S` | the box's janis decodes S requests together (`JANIS_PARALLEL`, `up --slots`); read by `--pack` |
+| `hyperscalr pool ls` | the ring's boxes, their endpoints, runs and slots |
 
 ## Filters
 

@@ -35,6 +35,7 @@ func poolCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer) 
 		idle := fs.Duration("idle", 15*time.Minute, "drain a box idle this long")
 		every := fs.Duration("every", 30*time.Second, "how often the scale policy runs")
 		act := fs.Bool("act", false, "rent and destroy boxes; without it the loop only logs")
+		pack := fs.Bool("pack", false, "fill a box to its slots (pool add --slots) before using the next; calls past a box's slots wait in the pool")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -42,27 +43,39 @@ func poolCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer) 
 			return fmt.Errorf("pool serve --act: renting and destroying are not wired yet; run without it")
 		}
 		srv := pool.NewServer(pool.New(0, 0))
+		if *pack {
+			srv.Pack()
+		}
 		go pool.Loop(ctx, srv, pool.Policy{Min: *min, Max: *max, IdleFor: *idle}, nil, *every, *act,
 			func(f string, a ...any) { log.Printf(f, a...) })
-		fmt.Fprintf(out, "pool serving on http://%s (scale every %s, act %v)\n", *addr, *every, *act)
+		fmt.Fprintf(out, "pool serving on http://%s (scale every %s, act %v, pack %v)\n", *addr, *every, *act, *pack)
 		return (&http.Server{Addr: *addr, Handler: srv.Handler()}).ListenAndServe()
 	case "add":
 		fs := flag.NewFlagSet("pool add", flag.ContinueOnError)
 		poolURL := fs.String("pool", defaultPool, "the pool's address")
 		remote := fs.Int("port", 8093, "janis's port on the box")
+		slots := fs.Int("slots", 0, "requests the box's janis decodes together (JANIS_PARALLEL), for pool serve --pack (default 1)")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
 		if fs.NArg() == 0 {
 			return errors.New("hyperscalr pool add ID... [--pool URL] [--port 8093]")
 		}
+		// Every id is read before any box is added: a flag after the ids
+		// (`pool add ID --pool URL`) is not a flag to Go, and the box went
+		// to the default pool before the error.
+		ids := make([]int64, 0, fs.NArg())
 		for _, a := range fs.Args() {
 			id, err := strconv.ParseInt(a, 10, 64)
 			if err != nil {
-				return fmt.Errorf("instance id %q: %w", a, err)
+				return fmt.Errorf("instance id %q is not a number; flags go before the ids", a)
 			}
+			ids = append(ids, id)
+		}
+		for i, a := range fs.Args() {
+			id := ids[i]
 			tunnel := func() (string, error) { return sshTunnel(ctx, c, id, *remote) }
-			if err := addBox(ctx, *poolURL, a, tunnel, out); err != nil {
+			if err := addBox(ctx, *poolURL, a, *slots, tunnel, out); err != nil {
 				return err
 			}
 		}
@@ -87,13 +100,13 @@ var healthWithin = 30 * time.Second
 // box to the pool's ring under its instance id.
 // A box already in the ring whose janis answers is left as it is: adding it
 // again is a no-op. One whose endpoint no longer answers gets a new tunnel.
-func addBox(ctx context.Context, poolURL, id string, tunnel func() (string, error), out io.Writer) error {
+func addBox(ctx context.Context, poolURL, id string, slots int, tunnel func() (string, error), out io.Writer) error {
 	st, err := fetchRing(ctx, poolURL)
 	if err != nil {
 		return err
 	}
 	for _, m := range st.Members {
-		if m.ID == id && waitHealth(ctx, m.Endpoint, 0) == nil {
+		if m.ID == id && m.Slots == slots && waitHealth(ctx, m.Endpoint, 0) == nil {
 			fmt.Fprintf(out, "instance %s already in the pool: %s\n", id, m.Endpoint)
 			return nil
 		}
@@ -105,7 +118,7 @@ func addBox(ctx context.Context, poolURL, id string, tunnel func() (string, erro
 	if err := waitHealth(ctx, endpoint, healthWithin); err != nil {
 		return fmt.Errorf("instance %s: janis does not answer at %s: %w (is janis serve running on the box?)", id, endpoint, err)
 	}
-	body, _ := json.Marshal(pool.Member{ID: id, Endpoint: endpoint, ProviderID: "box-" + id})
+	body, _ := json.Marshal(pool.Member{ID: id, Endpoint: endpoint, ProviderID: "box-" + id, Slots: slots})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, poolURL+"/add", bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -206,9 +219,9 @@ func poolLs(ctx context.Context, poolURL string, out io.Writer) error {
 		return err
 	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tENDPOINT\tACTIVE\tDRAINING")
+	fmt.Fprintln(w, "ID\tENDPOINT\tACTIVE\tSLOTS\tDRAINING")
 	for _, m := range st.Members {
-		fmt.Fprintf(w, "%s\t%s\t%d\t%v\n", m.ID, m.Endpoint, m.Active, m.Draining)
+		fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%v\n", m.ID, m.Endpoint, m.Active, max(m.Slots, 1), m.Draining)
 	}
 	w.Flush()
 	fmt.Fprintf(out, "%d boxes, %d runs placed\n", len(st.Members), len(st.Runs))

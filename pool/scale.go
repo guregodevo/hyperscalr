@@ -15,21 +15,23 @@ type Action struct {
 	Drain string // drain this box (id), or "" for none
 }
 
-// Decide says what to do from the boxes' state. A box at its load bound with
-// the pool below Max asks for one more. A box idle for IdleFor, with more
+// Decide says what to do from the boxes' state. Every slot of the live boxes
+// taken, with the pool below Max, asks for one more. A box idle for IdleFor, with more
 // than Min live boxes, is drained, the longest idle first. idle maps a box id
 // to how long it has had no runs.
 func Decide(p Policy, members []Member, idle map[string]time.Duration) Action {
 	live := 0
 	total := 0
+	room := 0 // the runs the live boxes hold: one a box unless it has slots
 	for _, m := range members {
 		if !m.Draining {
 			live++
 			total += m.Active
+			room += m.slots()
 		}
 	}
 	var act Action
-	if live < p.Max && (live < p.Min || (live > 0 && total >= live)) {
+	if live < p.Max && (live < p.Min || (live > 0 && total >= room)) {
 		act.Add = true
 	}
 	if live > p.Min && p.IdleFor > 0 {
