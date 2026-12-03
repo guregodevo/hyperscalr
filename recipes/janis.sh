@@ -24,9 +24,9 @@ else
     for i in 1 2 3; do
       rm -rf /root/janis
       if [ "$i" = 1 ]; then
-        git clone -q https://github.com/guregodevo/janis.git /root/janis && return 0
+        git clone -q https://github.com/guregodevo/memdoorllm.git /root/janis && return 0
       else
-        git -c http.version=HTTP/1.1 clone -q https://github.com/guregodevo/janis.git /root/janis && return 0
+        git -c http.version=HTTP/1.1 clone -q https://github.com/guregodevo/memdoorllm.git /root/janis && return 0
       fi
       echo "git clone failed (attempt $i)"; sleep 5
     done
@@ -39,7 +39,14 @@ else
   if [ "$(cat /root/.janis-built 2>/dev/null)" != "$JANIS_COMMIT" ] || ! [ -x /usr/local/bin/janis ]; then
     bash scripts/fetch-ggml.sh --cuda
     make tokenizer-lib
-    go build -tags ggml -o /usr/local/bin/janis ./cmd/janis
+    # The repo is memdoorllm since 2026-12-03 (#167: the command is cmd/memdoorllm); a
+    # commit from before builds cmd/janis. /usr/local/bin/janis is the binary either way.
+    if [ -d cmd/memdoorllm ]; then
+      go build -tags ggml -o /usr/local/bin/memdoorllm ./cmd/memdoorllm
+      ln -sf memdoorllm /usr/local/bin/janis
+    else
+      go build -tags ggml -o /usr/local/bin/janis ./cmd/janis
+    fi
     # A release's libraries would be loaded before the build's own.
     rm -rf /usr/local/lib/janis
     echo "$JANIS_COMMIT" > /root/.janis-built
