@@ -21,9 +21,9 @@ var (
 // roll back) what differs.
 type pins struct {
 	MemdoorllmRef, MemdoorllmCommit string // what was asked, and the commit it named
-	MemdoorllmRelease          string // the release MemdoorllmRef names, when it carries a CUDA build: downloaded, not built
-	Model, ModelRev       string // an mlx-community model, its revision
-	Memdoor               string // a memdoor release tag
+	MemdoorllmRelease               string // the release MemdoorllmRef names, when it carries a CUDA build: downloaded, not built
+	Model, ModelRev                 string // an mlx-community model, its revision
+	Memdoor                         string // a memdoor release tag
 	// Slots, when above 0, has the box start memdoorllm itself with that many
 	// requests decoded together, on memdoorllmPort. 0: memdoorllm is installed and
 	// not started, as before.
