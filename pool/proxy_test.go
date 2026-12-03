@@ -9,8 +9,8 @@ import (
 	"testing"
 )
 
-// A fake janis: it answers with its own id, so the test can see which box a call went to.
-func fakeJanis(t *testing.T, id string, calls *sync.Map) *httptest.Server {
+// A fake memdoorllm: it answers with its own id, so the test can see which box a call went to.
+func fakeMemdoorllm(t *testing.T, id string, calls *sync.Map) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		n, _ := calls.LoadOrStore(id, new(int))
@@ -35,7 +35,7 @@ func chat(t *testing.T, h http.Handler, run, body string) (int, string) {
 // and every call of a step goes to the same box until the step is done.
 func TestChatGoesToTheStepsBox(t *testing.T) {
 	var calls sync.Map
-	a, b := fakeJanis(t, "a", &calls), fakeJanis(t, "b", &calls)
+	a, b := fakeMemdoorllm(t, "a", &calls), fakeMemdoorllm(t, "b", &calls)
 	r := New(0, 0)
 	srv := NewServer(r)
 	h := srv.Handler()

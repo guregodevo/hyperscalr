@@ -18,19 +18,19 @@ import (
 // Member is one box in the pool.
 type Member struct {
 	ID         string `json:"id"`          // the rented instance's id
-	Endpoint   string `json:"endpoint"`    // janis's base address, http://host:port
+	Endpoint   string `json:"endpoint"`    // memdoorllm's base address, http://host:port
 	ProviderID string `json:"provider_id"` // the memdoor provider id that names this box, e.g. gpu2
 	Draining   bool   `json:"draining"`    // no new runs; the runs it has keep it
 	Active     int    `json:"active"`      // runs on it now
-	// Slots is how many requests its janis decodes together
-	// (JANIS_PARALLEL). 0 counts as 1. Only a packed ring reads it.
+	// Slots is how many requests its memdoorllm decodes together
+	// (MEMDOORLLM_PARALLEL). 0 counts as 1. Only a packed ring reads it.
 	Slots int `json:"slots,omitempty"`
-	// Public is the address a client reaches the box's janis at
+	// Public is the address a client reaches the box's memdoorllm at
 	// (https://host:port), for a pool that redirects. "" on a box reached
 	// only through the pool.
 	Public string `json:"public,omitempty"`
 	// Host is the box's name in its grants and its usage reports: what its
-	// janis was started with (the instance's label). "": the ID.
+	// memdoorllm was started with (the instance's label). "": the ID.
 	Host string `json:"host,omitempty"`
 }
 

@@ -11,7 +11,7 @@ import (
 	"github.com/guregodevo/hyperscalr/pool"
 )
 
-func janisStub(t *testing.T) *httptest.Server {
+func memdoorllmStub(t *testing.T) *httptest.Server {
 	t.Helper()
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/health" {
@@ -28,9 +28,9 @@ func TestPoolAddPutsTheBoxInTheRingOnceAndAgainIsANoOp(t *testing.T) {
 	ring := pool.New(0, 0)
 	p := httptest.NewServer(pool.NewServer(ring).Handler())
 	defer p.Close()
-	janis := janisStub(t)
+	memdoorllm := memdoorllmStub(t)
 	tunnels := 0
-	tunnel := func() (string, error) { tunnels++; return janis.URL, nil }
+	tunnel := func() (string, error) { tunnels++; return memdoorllm.URL, nil }
 
 	var out bytes.Buffer
 	for i := 0; i < 2; i++ {
@@ -48,7 +48,7 @@ func TestPoolAddPutsTheBoxInTheRingOnceAndAgainIsANoOp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(st.Members) != 1 || st.Members[0].ID != "42" || st.Members[0].Endpoint != janis.URL {
+	if len(st.Members) != 1 || st.Members[0].ID != "42" || st.Members[0].Endpoint != memdoorllm.URL {
 		t.Fatalf("ring: %+v", st.Members)
 	}
 }
@@ -57,32 +57,32 @@ func TestPoolAddReplacesABoxWhoseEndpointNoLongerAnswers(t *testing.T) {
 	ring := pool.New(0, 0)
 	p := httptest.NewServer(pool.NewServer(ring).Handler())
 	defer p.Close()
-	dead := janisStub(t)
+	dead := memdoorllmStub(t)
 	if err := ring.Add(pool.Member{ID: "42", Endpoint: dead.URL}); err != nil {
 		t.Fatal(err)
 	}
 	dead.Close()
-	janis := janisStub(t)
+	memdoorllm := memdoorllmStub(t)
 	var out bytes.Buffer
-	if err := addBox(context.Background(), p.URL, "42", 0, "", "", func() (string, error) { return janis.URL, nil }, &out); err != nil {
+	if err := addBox(context.Background(), p.URL, "42", 0, "", "", func() (string, error) { return memdoorllm.URL, nil }, &out); err != nil {
 		t.Fatal(err)
 	}
 	st, _ := fetchRing(context.Background(), p.URL)
-	if len(st.Members) != 1 || st.Members[0].Endpoint != janis.URL {
+	if len(st.Members) != 1 || st.Members[0].Endpoint != memdoorllm.URL {
 		t.Fatalf("ring: %+v", st.Members)
 	}
 }
 
-func TestPoolAddRefusesABoxWhoseJanisDoesNotAnswer(t *testing.T) {
+func TestPoolAddRefusesABoxWhoseMemdoorllmDoesNotAnswer(t *testing.T) {
 	old := healthWithin
 	healthWithin = 0
 	defer func() { healthWithin = old }()
 	p := httptest.NewServer(pool.NewServer(pool.New(0, 0)).Handler())
 	defer p.Close()
-	dead := janisStub(t)
+	dead := memdoorllmStub(t)
 	dead.Close()
 	err := addBox(context.Background(), p.URL, "42", 0, "", "", func() (string, error) { return dead.URL, nil }, &bytes.Buffer{})
-	if err == nil || !strings.Contains(err.Error(), "janis does not answer") {
+	if err == nil || !strings.Contains(err.Error(), "memdoorllm does not answer") {
 		t.Fatalf("err = %v", err)
 	}
 }

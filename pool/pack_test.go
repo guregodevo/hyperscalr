@@ -114,7 +114,7 @@ func TestWithoutPackSlotsChangeNothing(t *testing.T) {
 // calls past them wait in the pool and are answered.
 func TestAPackedPoolHoldsTheCallsPastABoxSlots(t *testing.T) {
 	var now, peak atomic.Int32
-	janis := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	memdoorllm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := now.Add(1)
 		for {
 			p := peak.Load()
@@ -126,7 +126,7 @@ func TestAPackedPoolHoldsTheCallsPastABoxSlots(t *testing.T) {
 		now.Add(-1)
 		io.WriteString(w, "ok")
 	}))
-	defer janis.Close()
+	defer memdoorllm.Close()
 	for _, packed := range []bool{true, false} {
 		now.Store(0)
 		peak.Store(0)
@@ -134,7 +134,7 @@ func TestAPackedPoolHoldsTheCallsPastABoxSlots(t *testing.T) {
 		if packed {
 			srv.Pack()
 		}
-		srv.ring.Add(Member{ID: "b", Endpoint: janis.URL, Slots: 2})
+		srv.ring.Add(Member{ID: "b", Endpoint: memdoorllm.URL, Slots: 2})
 		p := httptest.NewServer(srv.Handler())
 		var wg sync.WaitGroup
 		for i := 0; i < 6; i++ {

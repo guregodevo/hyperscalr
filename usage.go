@@ -20,8 +20,8 @@ import (
 	"text/tabwriter"
 )
 
-// usageReport is what a box's janis posts for one redirected call
-// (janis serve/usage.go): the figures the reply's own usage carried.
+// usageReport is what a box's memdoorllm posts for one redirected call
+// (memdoorllm serve/usage.go): the figures the reply's own usage carried.
 type usageReport struct {
 	ID               string  `json:"id"`
 	Key              string  `json:"kid"`
@@ -37,7 +37,7 @@ type usageReport struct {
 
 // usageSignature is the header a report is signed in: "sha256=" and the
 // hex HMAC-SHA256 of the body with the box's usage key.
-const usageSignature = "X-Janis-Signature"
+const usageSignature = "X-Memdoorllm-Signature"
 
 // usageMaster is the endpoint's secret every box's usage key is derived
 // from: usage.key beside pool.json, 0600, made at first use. A box holds
@@ -79,7 +79,7 @@ func usageMaster() ([]byte, error) {
 }
 
 // hostUsageKey is the key box host signs its reports with
-// (JANIS_USAGE_KEY on the box).
+// (MEMDOORLLM_USAGE_KEY on the box).
 func hostUsageKey(master []byte, host string) string {
 	m := hmac.New(sha256.New, master)
 	m.Write([]byte("usage:" + host))

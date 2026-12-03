@@ -57,7 +57,7 @@ func (s *Server) Chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.pack {
-		// A call past the box's slots waits here, not in janis: janis
+		// A call past the box's slots waits here, not in memdoorllm: memdoorllm
 		// queued a third run on a 2-slot box behind keep-alives for 5 min
 		// (2026-11-28).
 		slot := s.slots(m)

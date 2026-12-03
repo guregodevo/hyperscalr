@@ -20,8 +20,8 @@ func TestARestartedPoolKeepsItsBoxesAndRuns(t *testing.T) {
 	old := poolDir
 	poolDir = func() (string, error) { return dir, nil }
 	t.Cleanup(func() { poolDir = old })
-	janis := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok") }))
-	defer janis.Close()
+	memdoorllm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok") }))
+	defer memdoorllm.Close()
 	alive := map[int64]bool{101: true, 102: true, 103: true}
 	ids := func(context.Context) (map[int64]bool, error) { return alive, nil }
 
@@ -63,7 +63,7 @@ func TestARestartedPoolKeepsItsBoxesAndRuns(t *testing.T) {
 
 	_, h, _ := start()
 	for _, id := range []string{"101", "102", "103"} {
-		resp, _ := http.Post(h.URL+"/add", "application/json", strings.NewReader(`{"id":"`+id+`","endpoint":"`+janis.URL+`","slots":1}`))
+		resp, _ := http.Post(h.URL+"/add", "application/json", strings.NewReader(`{"id":"`+id+`","endpoint":"`+memdoorllm.URL+`","slots":1}`))
 		resp.Body.Close()
 	}
 	for _, run := range []string{"a", "b", "c"} {

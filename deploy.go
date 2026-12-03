@@ -13,12 +13,12 @@ import (
 )
 
 func (p *pins) register(fs *flag.FlagSet) {
-	fs.StringVar(&p.JanisRef, "janis-ref", "", "with janis: the branch, tag or commit built, or latest for the latest release (default main)")
-	fs.StringVar(&p.Model, "model", "", "with janis: the mlx-community model (default Qwen3.8-27B-4bit)")
-	fs.StringVar(&p.ModelRev, "model-rev", "", "with janis: the model's revision (default main)")
+	fs.StringVar(&p.MemdoorllmRef, "memdoorllm-ref", "", "with memdoorllm: the branch, tag or commit built, or latest for the latest release (default main)")
+	fs.StringVar(&p.Model, "model", "", "with memdoorllm: the mlx-community model (default Qwen3.8-27B-4bit)")
+	fs.StringVar(&p.ModelRev, "model-rev", "", "with memdoorllm: the model's revision (default main)")
 	fs.StringVar(&p.Memdoor, "memdoor", "", "with memdoor: the release tag (default latest)")
 	fs.DurationVar(&p.Guard, "guard", defaultGuard, "with --slots: the box destroys itself after this long with no model call, whatever the pool and this host do (0: no guard)")
-	fs.IntVar(&p.Slots, "slots", 0, "with janis: start janis on the box with this many requests decoded together, on port "+fmt.Sprint(janisPort)+"; ready once it answers (default 0: installed, not started)")
+	fs.IntVar(&p.Slots, "slots", 0, "with memdoorllm: start memdoorllm on the box with this many requests decoded together, on port "+fmt.Sprint(memdoorllmPort)+"; ready once it answers (default 0: installed, not started)")
 }
 
 // pinnedScript resolves want for with, says what will be installed and how
@@ -33,15 +33,15 @@ func pinnedScript(ctx context.Context, with string, want pins, out io.Writer) (s
 	if err != nil {
 		return "", err
 	}
-	if p.JanisCommit != "" {
+	if p.MemdoorllmCommit != "" {
 		how := "built on the box"
-		if p.JanisRelease != "" {
+		if p.MemdoorllmRelease != "" {
 			how = "the release's CUDA build, downloaded"
 		}
-		fmt.Fprintf(out, "janis   %s (%s, %s)\nmodel   %s at %s\n", p.JanisCommit, p.JanisRef, how, p.Model, p.ModelRev)
+		fmt.Fprintf(out, "memdoorllm   %s (%s, %s)\nmodel   %s at %s\n", p.MemdoorllmCommit, p.MemdoorllmRef, how, p.Model, p.ModelRev)
 	}
 	if p.Slots > 0 {
-		fmt.Fprintf(out, "serve   janis started on the box, %d slots, port %d\n", p.Slots, janisPort)
+		fmt.Fprintf(out, "serve   memdoorllm started on the box, %d slots, port %d\n", p.Slots, memdoorllmPort)
 		if p.Guard > 0 {
 			fmt.Fprintf(out, "guard   the box destroys itself after %s with no model call (--guard 0: never)\n", p.Guard)
 		}
@@ -53,11 +53,11 @@ func pinnedScript(ctx context.Context, with string, want pins, out io.Writer) (s
 	return s, nil
 }
 
-// recipeCmd is `hyperscalr recipe janis,memdoor [versions]`: the script --with
+// recipeCmd is `hyperscalr recipe memdoorllm,memdoor [versions]`: the script --with
 // would run now.
 func recipeCmd(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		return fmt.Errorf("usage: hyperscalr recipe %s [--janis-ref R] [--model M] [--model-rev R] [--memdoor TAG]", strings.Join(recipes, ","))
+		return fmt.Errorf("usage: hyperscalr recipe %s [--memdoorllm-ref R] [--model M] [--model-rev R] [--memdoor TAG]", strings.Join(recipes, ","))
 	}
 	fs := flag.NewFlagSet("recipe", flag.ContinueOnError)
 	var want pins
@@ -73,7 +73,7 @@ func recipeCmd(ctx context.Context, args []string, out io.Writer) error {
 	return nil
 }
 
-// deploy is `hyperscalr deploy ID --with janis,memdoor [versions]`: the setup
+// deploy is `hyperscalr deploy ID --with memdoorllm,memdoor [versions]`: the setup
 // run on an instance that is already up, as the script its next start
 // runs too. What is at the asked version is kept, what differs upgraded.
 func deploy(ctx context.Context, c *vast.Client, args []string, out io.Writer) error {

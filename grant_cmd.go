@@ -22,7 +22,7 @@ func enc(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
 // grantKey is the endpoint's signing key: grant.key beside pool.json, 0600,
 // made the first time it is asked for. Its public half is what each host's
-// janis is started with.
+// memdoorllm is started with.
 func grantKey() (ed25519.PrivateKey, error) {
 	dir, err := poolDir()
 	if err != nil {

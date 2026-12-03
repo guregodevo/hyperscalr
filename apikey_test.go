@@ -19,13 +19,13 @@ func TestAPIKeys(t *testing.T) {
 	t.Cleanup(func() { poolDir = old })
 
 	var seenAuth string
-	janis := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	memdoorllm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seenAuth = r.Header.Get("Authorization")
 		io.WriteString(w, "ok")
 	}))
-	defer janis.Close()
+	defer memdoorllm.Close()
 	ring := pool.New(0, 0)
-	ring.Add(pool.Member{ID: "b", Endpoint: janis.URL})
+	ring.Add(pool.Member{ID: "b", Endpoint: memdoorllm.URL})
 	srv := pool.NewServer(ring)
 	keys, err := openKeyring() // the pool starts before any key exists
 	if err != nil {
@@ -112,12 +112,12 @@ func TestAPIKeys(t *testing.T) {
 
 func TestWithoutAuthNothingChanges(t *testing.T) {
 	var seenAuth string
-	janis := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	memdoorllm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seenAuth = r.Header.Get("Authorization")
 	}))
-	defer janis.Close()
+	defer memdoorllm.Close()
 	ring := pool.New(0, 0)
-	ring.Add(pool.Member{ID: "b", Endpoint: janis.URL})
+	ring.Add(pool.Member{ID: "b", Endpoint: memdoorllm.URL})
 	h := httptest.NewServer(pool.NewServer(ring).Handler())
 	defer h.Close()
 	req, _ := http.NewRequest(http.MethodPost, h.URL+"/v1/chat/completions", strings.NewReader("{}"))
