@@ -57,6 +57,18 @@ func TestABoxReportIsCountedOnceAndOnlyWhenItsHostSignedIt(t *testing.T) {
 			t.Errorf("%s: %d, want %d", c.name, got, c.want)
 		}
 	}
+	// A runtime built before the rename signs in the old header; its reports are kept.
+	pre := `{"id":"c4","kid":"key_1","run":"r","model":"M","host":"box1","prompt_tokens":1,"completion_tokens":1,"finish_reason":"stop","started":3,"seconds":0.1}`
+	req, _ := http.NewRequest(http.MethodPost, h.URL+"/v1/usage", strings.NewReader(pre))
+	req.Header.Set(usageSignatureBeforeRename, signUsage(hostUsageKey(master, "box1"), []byte(pre)))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Errorf("a report signed in the old header: %d, want 200", resp.StatusCode)
+	}
 	h.Close()
 
 	// The endpoint restarts: what was counted is still counted, and once.
@@ -69,11 +81,11 @@ func TestABoxReportIsCountedOnceAndOnlyWhenItsHostSignedIt(t *testing.T) {
 	if err := usageCmd(nil, &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(strings.Join(strings.Fields(out.String()), " "), "key_1 2 110 25 2.0") {
+	if !strings.Contains(strings.Join(strings.Fields(out.String()), " "), "key_1 3 111 26 2.1") {
 		t.Fatalf("hyperscalr usage:\n%s", out.String())
 	}
-	if b, _ := os.ReadFile(dir + "/usage.jsonl"); bytes.Count(b, []byte("\n")) != 3 {
-		t.Fatalf("usage.jsonl holds %d lines, want 3", bytes.Count(b, []byte("\n")))
+	if b, _ := os.ReadFile(dir + "/usage.jsonl"); bytes.Count(b, []byte("\n")) != 4 {
+		t.Fatalf("usage.jsonl holds %d lines, want 4", bytes.Count(b, []byte("\n")))
 	}
 	out.Reset()
 	usageCmd([]string{"key", "box1"}, &out)

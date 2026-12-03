@@ -39,6 +39,10 @@ type usageReport struct {
 // hex HMAC-SHA256 of the body with the box's usage key.
 const usageSignature = "X-Memdoorllm-Signature"
 
+// usageSignatureBeforeRename is the header a runtime built before the rename
+// signs with; boxes already running it keep sending it.
+const usageSignatureBeforeRename = "X-Janis-Signature"
+
 // usageMaster is the endpoint's secret every box's usage key is derived
 // from: usage.key beside pool.json, 0600, made at first use. A box holds
 // its own key only, so a box cannot sign another box's reports.
@@ -166,7 +170,11 @@ func (l *ledger) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	want := signUsage(hostUsageKey(l.master, u.Host), body)
-	if !hmac.Equal([]byte(want), []byte(r.Header.Get(usageSignature))) {
+	got := r.Header.Get(usageSignature)
+	if got == "" {
+		got = r.Header.Get(usageSignatureBeforeRename)
+	}
+	if !hmac.Equal([]byte(want), []byte(got)) {
 		http.Error(w, `{"error":"the report is not signed by its host"}`, http.StatusUnauthorized)
 		return
 	}
