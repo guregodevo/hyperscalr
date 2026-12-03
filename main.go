@@ -26,12 +26,12 @@ const usage = `hyperscalr rents GPU machines on vast.ai.
      [--context N] [--speed TOK/S] [--price $/M] [--streams N] [--rev R]
   hyperscalr up --image IMG --disk GB [filters]   rent the cheapest matching offer
      [--count N]                              the N cheapest matches, one instance each
-     [--with janis,memdoor]                   install them at start, return when they are ready
+     [--with memdoorllm,memdoor]                   install them at start, return when they are ready
      [--onstart SCRIPT [--ready]]             run SCRIPT at start; --ready waits until it is done
   hyperscalr wait ID [--timeout 1h]               wait until an instance's setup is done
-  hyperscalr deploy ID --with janis,memdoor       install or upgrade them on a running instance
-  hyperscalr recipe janis,memdoor                 print the setup script --with runs
-     --with's versions: --janis-ref main  --model Qwen3.8-27B-4bit  --model-rev main  --memdoor latest
+  hyperscalr deploy ID --with memdoorllm,memdoor       install or upgrade them on a running instance
+  hyperscalr recipe memdoorllm,memdoor                 print the setup script --with runs
+     --with's versions: --memdoorllm-ref main  --model Qwen3.8-27B-4bit  --model-rev main  --memdoor latest
   hyperscalr ls                                   your instances
   hyperscalr ssh ID [command]                     ssh into an instance
   hyperscalr logs ID [--tail N]                   the container's log
@@ -43,11 +43,11 @@ const usage = `hyperscalr rents GPU machines on vast.ai.
                                                   rent N boxes that serve M, serve the pool, add them, print memdoor's variables
   hyperscalr pool down                            destroy every box pool up rented and stop the pool
   hyperscalr pool serve [--addr HOST:PORT]        the ring memdoor's requests go through, one box per run
-  hyperscalr pool add ID... [--port 8093]         tunnel to each box's janis and add it (again: a no-op)
+  hyperscalr pool add ID... [--port 8093]         tunnel to each box's memdoorllm and add it (again: a no-op)
   hyperscalr pool ls                              the ring's boxes and runs
   hyperscalr key add [PUBKEY_FILE]                add an SSH public key to the account
   hyperscalr apikey add NAME | ls | revoke ID     the API keys pool serve --auth accepts
-  hyperscalr grant pubkey | verify GRANT HOST MODEL   the key janis checks grants with; check one grant
+  hyperscalr grant pubkey | verify GRANT HOST MODEL   the key memdoorllm checks grants with; check one grant
   hyperscalr usage [key HOST]                     tokens per API key, as the boxes reported them; a box's usage key
 
 filters: --gpu "H100 SXM,H100 PCIE"  --gpus 1  --min-gpu-ram GB  --max-price $/h

@@ -13,10 +13,10 @@ import (
 var recipeFiles embed.FS
 
 // recipes are what `hyperscalr up --with` installs, in the order they run.
-var recipes = []string{"janis", "memdoor"}
+var recipes = []string{"memdoorllm", "memdoor"}
 
 // recipeImage and recipeDisk are up's defaults with --with: CUDA for
-// janis's kernels, room for a 27B at 4 bits and its build.
+// memdoorllm's kernels, room for a 27B at 4 bits and its build.
 const (
 	recipeImage  = "nvidia/cuda:12.9.1-devel-ubuntu22.04"
 	recipeDiskGB = 60
@@ -40,18 +40,18 @@ func setupScript(with []string, p pins) (string, error) {
 	if p.Guard < 0 || (p.Guard > 0 && p.Guard < time.Minute) {
 		return "", fmt.Errorf("--guard %s: 0 or at least 1m", p.Guard)
 	}
-	if p.Slots > 0 && !slices.Contains(with, "janis") {
-		return "", fmt.Errorf("--slots starts janis: it needs janis in --with")
+	if p.Slots > 0 && !slices.Contains(with, "memdoorllm") {
+		return "", fmt.Errorf("--slots starts memdoorllm: it needs memdoorllm in --with")
 	}
 	vars := [][2]string{}
-	if slices.Contains(with, "janis") {
-		vars = append(vars, [2]string{"JANIS_REF", p.JanisRef}, [2]string{"JANIS_COMMIT", p.JanisCommit}, [2]string{"MODEL", p.Model}, [2]string{"MODEL_REV", p.ModelRev})
-		if p.JanisRelease != "" {
-			vars = append(vars, [2]string{"JANIS_RELEASE", p.JanisRelease})
+	if slices.Contains(with, "memdoorllm") {
+		vars = append(vars, [2]string{"MEMDOORLLM_REF", p.MemdoorllmRef}, [2]string{"MEMDOORLLM_COMMIT", p.MemdoorllmCommit}, [2]string{"MODEL", p.Model}, [2]string{"MODEL_REV", p.ModelRev})
+		if p.MemdoorllmRelease != "" {
+			vars = append(vars, [2]string{"MEMDOORLLM_RELEASE", p.MemdoorllmRelease})
 		}
 		if p.Slots > 0 {
-			vars = append(vars, [2]string{"JANIS_SLOTS", fmt.Sprint(p.Slots)}, [2]string{"JANIS_PORT", fmt.Sprint(janisPort)},
-				[2]string{"JANIS_GUARD_MIN", fmt.Sprint(int(p.Guard.Minutes()))})
+			vars = append(vars, [2]string{"MEMDOORLLM_SLOTS", fmt.Sprint(p.Slots)}, [2]string{"MEMDOORLLM_PORT", fmt.Sprint(memdoorllmPort)},
+				[2]string{"MEMDOORLLM_GUARD_MIN", fmt.Sprint(int(p.Guard.Minutes()))})
 		}
 	}
 	if slices.Contains(with, "memdoor") {

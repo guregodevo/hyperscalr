@@ -28,15 +28,15 @@ func TestTheWaitEndsWhenTheSetupIsReady(t *testing.T) {
 	err := waitReady(context.Background(), probes(
 		setup{"waiting for the instance:", "loading"},
 		setup{"waiting for ssh:", "exit status 255"},
-		setup{"setup running:", "building janis"},
-		setup{"setup running:", "building janis"},
+		setup{"setup running:", "building memdoorllm"},
+		setup{"setup running:", "building memdoorllm"},
 		setup{"setup running:", "pulling the model"},
 		setup{"ready", ""},
 	), time.Millisecond, &out)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(out.String(), "building janis"); n != 1 {
+	if n := strings.Count(out.String(), "building memdoorllm"); n != 1 {
 		t.Errorf("a repeated state printed %d times:\n%s", n, out.String())
 	}
 	if !strings.HasSuffix(out.String(), "setup done\n") {

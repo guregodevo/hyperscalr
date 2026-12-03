@@ -1,7 +1,7 @@
 // Package grant is the permit the endpoint gives a client for one call on
 // a GPU host: who asks (a key's id, never the key), for which model and
 // run, until when, and with what cap on output tokens. The endpoint signs
-// it; the host's janis checks the signature and the fields with the
+// it; the host's memdoorllm checks the signature and the fields with the
 // endpoint's public key and calls nobody.
 //
 // A grant is two base64url parts (no padding) joined by a dot:

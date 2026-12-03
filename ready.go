@@ -15,7 +15,7 @@ import (
 
 // A setup script run at start (--onstart) says how it went in files on the
 // box: readyFile when it is done, failedFile when it stopped on an error,
-// its output in setupLog. examples/janis-memdoor.sh writes them.
+// its output in setupLog. examples/memdoorllm-memdoor.sh writes them.
 const defaultSetupTimeout = time.Hour
 
 const (

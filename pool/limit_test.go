@@ -9,9 +9,9 @@ import (
 	"time"
 )
 
-func limitedPool(t *testing.T, l Limits, janis http.HandlerFunc) (*Server, *httptest.Server, *time.Time) {
+func limitedPool(t *testing.T, l Limits, memdoorllm http.HandlerFunc) (*Server, *httptest.Server, *time.Time) {
 	t.Helper()
-	up := httptest.NewServer(janis)
+	up := httptest.NewServer(memdoorllm)
 	t.Cleanup(up.Close)
 	s := NewServer(New(0, 0))
 	now := time.Unix(1_800_000_000, 0)

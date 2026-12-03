@@ -178,7 +178,7 @@ func (s *Server) Redirect(to func(Call) (string, error)) {
 }
 
 // TakeUsage serves POST /v1/usage on the API routes with h: where a box's
-// janis says what each redirected call cost. Set before Handler or API.
+// memdoorllm says what each redirected call cost. Set before Handler or API.
 func (s *Server) TakeUsage(h http.Handler) {
 	s.mu.Lock()
 	s.usage = h

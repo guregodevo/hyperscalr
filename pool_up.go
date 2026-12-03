@@ -98,12 +98,12 @@ type poolUp struct {
 	// spent, when set, is the dollars the pool's boxes have cost and the
 	// ceiling: at it nothing is rented.
 	spent func() (cost, ceiling float64)
-	// rent rents n boxes that start janis: rented at each rental, each when
+	// rent rents n boxes that start memdoorllm: rented at each rental, each when
 	// a box's setup is done or has failed.
 	rent func(ctx context.Context, n int, rented func(int64), each func(int64, error)) error
 	// wait is a box rented earlier, until its setup is done.
 	wait func(ctx context.Context, id int64) error
-	// add puts a box whose janis answers in the pool's ring.
+	// add puts a box whose memdoorllm answers in the pool's ring.
 	add func(ctx context.Context, id int64) error
 	out io.Writer
 }
@@ -197,13 +197,13 @@ func (u poolUp) run(ctx context.Context) error {
 // poolUpCmd reads pool up's arguments and runs it on vast.ai.
 func poolUpCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("pool up", flag.ContinueOnError)
-	o := upOpts{with: "janis", wait: true}
+	o := upOpts{with: "memdoorllm", wait: true}
 	o.f.register(flags)
 	o.want.register(flags)
 	count := flags.Int("count", 1, "boxes the pool has when this returns")
 	addr := flags.String("addr", strings.TrimPrefix(defaultPool, "http://"), "address the pool serves on")
 	idle := flags.Duration("idle", 0, "destroy a box that had no run for this long (0: never)")
-	public := flags.Bool("public", false, "the boxes face the internet: each maps janis's port, answers only a grant this endpoint signed, and the pool is started with --auth --redirect (API keys: hyperscalr apikey add)")
+	public := flags.Bool("public", false, "the boxes face the internet: each maps memdoorllm's port, answers only a grant this endpoint signed, and the pool is started with --auth --redirect (API keys: hyperscalr apikey add)")
 	admin := flags.String("admin", "127.0.0.1:18901", "with --public: address of the routes that change the ring")
 	usageURL := flags.String("usage-url", "", "with --public: where the boxes post what each call cost, this endpoint's address as they reach it (https://HOST/v1/usage); none: no report")
 	pack := flags.Bool("pack", false, "the pool fills a box to its slots before using the next (pool serve --pack)")
@@ -274,15 +274,15 @@ func poolUpCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer
 			return waitInstance(ctx, c, id, true, o.readyTimeout, 0, out)
 		},
 		add: func(ctx context.Context, id int64) error {
-			tunnel := func() (string, error) { return sshTunnel(ctx, c, id, janisPort) }
+			tunnel := func() (string, error) { return sshTunnel(ctx, c, id, memdoorllmPort) }
 			at, host := "", ""
 			if *public {
 				in, err := c.Instance(ctx, id)
 				if err != nil {
 					return err
 				}
-				if at = in.Endpoint(fmt.Sprintf("%d/tcp", janisPort)); at == "" {
-					return fmt.Errorf("vast.ai mapped no public port to janis's %d", janisPort)
+				if at = in.Endpoint(fmt.Sprintf("%d/tcp", memdoorllmPort)); at == "" {
+					return fmt.Errorf("vast.ai mapped no public port to memdoorllm's %d", memdoorllmPort)
 				}
 				host = in.Label
 			}
@@ -460,7 +460,7 @@ func adminOf(public bool, admin string) string {
 }
 
 // publicBoxEnv is what each box of a public pool is started with, from its
-// label: janis's port mapped to the internet, the endpoint's grant key,
+// label: memdoorllm's port mapped to the internet, the endpoint's grant key,
 // the box's name in its grants, and, with usageURL, where and with what
 // key it reports usage. The recipe reads them from PID 1's environment.
 func publicBoxEnv(usageURL string) (func(label string) map[string]string, error) {
@@ -480,12 +480,12 @@ func publicBoxEnv(usageURL string) (func(label string) map[string]string, error)
 	}
 	return func(label string) map[string]string {
 		env := map[string]string{
-			fmt.Sprintf("-p %d:%d", janisPort, janisPort): "1",
-			"JANIS_GRANT_KEY":  pub,
-			"JANIS_GRANT_HOST": label,
+			fmt.Sprintf("-p %d:%d", memdoorllmPort, memdoorllmPort): "1",
+			"MEMDOORLLM_GRANT_KEY":  pub,
+			"MEMDOORLLM_GRANT_HOST": label,
 		}
 		if master != nil {
-			env["JANIS_USAGE_URL"], env["JANIS_USAGE_KEY"] = usageURL, hostUsageKey(master, label)
+			env["MEMDOORLLM_USAGE_URL"], env["MEMDOORLLM_USAGE_KEY"] = usageURL, hostUsageKey(master, label)
 		}
 		return env
 	}, nil

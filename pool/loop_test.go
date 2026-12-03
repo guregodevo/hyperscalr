@@ -120,10 +120,10 @@ func TestABoxThatCouldNotBeDestroyedIsTriedAgain(t *testing.T) {
 
 func TestAtTheDollarCeilingNoNewRunIsPlacedAndBoxesGoAsTheirRunsEnd(t *testing.T) {
 	s, _ := loopServer(t, 2)
-	janis := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) }))
-	defer janis.Close()
+	memdoorllm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) }))
+	defer memdoorllm.Close()
 	for _, id := range ids(s) {
-		s.ring.Add(Member{ID: id, Endpoint: janis.URL})
+		s.ring.Add(Member{ID: id, Endpoint: memdoorllm.URL})
 	}
 	h := httptest.NewServer(s.Handler())
 	defer h.Close()

@@ -131,10 +131,10 @@ func poolCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer) 
 	case "add":
 		fs := flag.NewFlagSet("pool add", flag.ContinueOnError)
 		poolURL := fs.String("pool", defaultPool, "the pool's address")
-		remote := fs.Int("port", 8093, "janis's port on the box")
-		public := fs.String("public", "", "the address clients reach this box's janis at (https://host:port), for pool serve --redirect; one id only")
-		host := fs.String("host", "", "with --public: the box's name in its grants and usage reports (JANIS_GRANT_HOST on the box; default: the id)")
-		slots := fs.Int("slots", 0, "requests the box's janis decodes together (JANIS_PARALLEL), for pool serve --pack (default 1)")
+		remote := fs.Int("port", 8093, "memdoorllm's port on the box")
+		public := fs.String("public", "", "the address clients reach this box's memdoorllm at (https://host:port), for pool serve --redirect; one id only")
+		host := fs.String("host", "", "with --public: the box's name in its grants and usage reports (MEMDOORLLM_GRANT_HOST on the box; default: the id)")
+		slots := fs.Int("slots", 0, "requests the box's memdoorllm decodes together (MEMDOORLLM_PARALLEL), for pool serve --pack (default 1)")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -178,12 +178,12 @@ func poolCmd(ctx context.Context, c *vast.Client, args []string, out io.Writer) 
 
 const defaultPool = "http://127.0.0.1:18900"
 
-// healthWithin is how long pool add waits for a new box's janis to answer.
+// healthWithin is how long pool add waits for a new box's memdoorllm to answer.
 var healthWithin = 30 * time.Second
 
-// addBox opens the way to a box's janis, checks janis answers, and adds the
+// addBox opens the way to a box's memdoorllm, checks memdoorllm answers, and adds the
 // box to the pool's ring under its instance id.
-// A box already in the ring whose janis answers is left as it is: adding it
+// A box already in the ring whose memdoorllm answers is left as it is: adding it
 // again is a no-op. One whose endpoint no longer answers gets a new tunnel.
 func addBox(ctx context.Context, poolURL, id string, slots int, public, host string, tunnel func() (string, error), out io.Writer) error {
 	st, err := fetchRing(ctx, poolURL)
@@ -201,7 +201,7 @@ func addBox(ctx context.Context, poolURL, id string, slots int, public, host str
 		return fmt.Errorf("instance %s: %w", id, err)
 	}
 	if err := waitHealth(ctx, endpoint, healthWithin); err != nil {
-		return fmt.Errorf("instance %s: janis does not answer at %s: %w (is janis serve running on the box?)", id, endpoint, err)
+		return fmt.Errorf("instance %s: memdoorllm does not answer at %s: %w (is memdoorllm serve running on the box?)", id, endpoint, err)
 	}
 	body, _ := json.Marshal(pool.Member{ID: id, Endpoint: endpoint, ProviderID: "box-" + id, Slots: slots, Public: public, Host: host})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, poolURL+"/add", bytes.NewReader(body))
@@ -248,7 +248,7 @@ func waitHealth(ctx context.Context, endpoint string, within time.Duration) erro
 	}
 }
 
-// sshTunnel forwards a free local port to the box's janis port over the
+// sshTunnel forwards a free local port to the box's memdoorllm port over the
 // instance's ssh address. ssh -f stays in the background once the forward
 // is up; the tunnel outlives this command.
 func sshTunnel(ctx context.Context, c *vast.Client, id int64, remote int) (string, error) {
