@@ -72,7 +72,10 @@ echo "== $MODEL at $MODEL_REV"
 # One connection reads 3-5 MB/s from some vast hosts: each file in 8
 # ranges. A file already there at its full size is not read again; the
 # model's other revisions are removed once this one is whole (memdoorllm loads
-# whichever snapshot it finds).
+# whichever snapshot it finds). A snapshot's files are often links into the
+# cache's blobs (huggingface_hub, vLLM): stat -L reads the blob's size. With
+# the link's own (76 bytes) every start read the 27B again beside the blobs
+# and filled an 80 GB disk (RTX 5090, 2026-12-08).
 REPO=mlx-community/$MODEL
 repo=/root/.cache/huggingface/hub/models--${REPO/\//--}
 snap=$repo/snapshots/$MODEL_REV
@@ -80,7 +83,7 @@ mkdir -p "$snap" "$repo/refs"
 for f in $(curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 "https://huggingface.co/api/models/$REPO/revision/$MODEL_REV" | python3 -c 'import json,sys; print(" ".join(s["rfilename"] for s in json.load(sys.stdin)["siblings"]))'); do
   u="https://huggingface.co/$REPO/resolve/$MODEL_REV/$f"
   n=$(curl -sIL "$u" | grep -i '^content-length' | tail -1 | tr -dc 0-9)
-  [ -f "$snap/$f" ] && [ "$(stat -c %s "$snap/$f")" = "$n" ] && continue
+  [ -f "$snap/$f" ] && [ "$(stat -L -c %s "$snap/$f")" = "$n" ] && continue
   mkdir -p "$(dirname "$snap/$f")"; c=$(( (n + 7) / 8 ))
   for i in 0 1 2 3 4 5 6 7; do
     s=$((i*c)); e=$((s+c-1)); [ $e -ge $n ] && e=$((n-1))

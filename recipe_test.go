@@ -256,3 +256,15 @@ func TestTheGuardIsOnlyOnABoxThatStartsMemdoorllmAndCanBeTurnedOff(t *testing.T)
 		t.Errorf("the same versions again: %q, want --guard 0s", got)
 	}
 }
+
+// A MODEL FILE LINKED INTO THE CACHE'S BLOBS IS NOT READ AGAIN: the size
+// check follows the link, or each start downloads the model beside it.
+func TestAModelFileThatIsALinkIsMeasuredByItsTarget(t *testing.T) {
+	b, err := recipeFiles.ReadFile("recipes/memdoorllm.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `[ -f "$snap/$f" ] && [ "$(stat -L -c %s "$snap/$f")" = "$n" ] && continue`) {
+		t.Error("the size check of a model file already there does not follow links (stat -L)")
+	}
+}
